@@ -5,7 +5,9 @@
 
 import { Service } from './config/config';
 
-export type FlowType = 'nuevo_set' | 'relleno' | 'retiro';
+// 'nuevo_set' | 'relleno' | 'retiro' are the built-in categories; 'galeria' is reserved for the
+// gallery-selection shortcut; any other string is a custom category id created in the Admin Panel.
+export type FlowType = string;
 
 export interface RellenoState {
   tipoId: string | null;       // ID of chosen refill type
@@ -16,6 +18,7 @@ export interface RellenoState {
 export interface AppState {
   flujoSeleccionado: FlowType | null;
   servicio: Service | null; // For nuevo_set and retiro
+  retiroPrevio: boolean | null; // For nuevo_set: true = needs a removal first, null = not asked yet
   rellenoDetalles: RellenoState;
   fecha: string | null; // Format "YYYY-MM-DD"
   hora: string | null;  // Format "8:00 AM" etc.

@@ -1,20 +1,24 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Carlita Nails — App de cotización y reservas
 
-# Run and deploy your AI Studio app
+App de cotización y reservas por WhatsApp para Carlita Nails, construida con React, Vite y TypeScript.
 
-This contains everything you need to run your app locally.
+## Correr localmente
 
-View your app in AI Studio: https://ai.studio/apps/da901cf3-5f1a-4ab2-ab24-5807873b36f9
+**Requisitos:** Node.js
 
-## Run Locally
-
-**Prerequisites:**  Node.js
-
-
-1. Install dependencies:
+1. Instala las dependencias:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
+2. Corre la app:
    `npm run dev`
+
+La app funciona completamente sin configuración adicional (usa imágenes locales y guarda cambios del panel admin en el navegador). Para que las imágenes y videos subidos desde el Panel de Administrador (`/#admin`) se vean para todas las personas que abran el sitio, conecta el Cloudflare Worker incluido — ver [cloudflare-worker/README.md](cloudflare-worker/README.md).
+
+## Panel de Administrador
+
+Accede agregando `#admin` al final de la URL del sitio (por ejemplo `https://tu-sitio.com/#admin`) para gestionar el logo, categorías, servicios, precios, video de bienvenida y redes sociales.
+
+## Desplegar la app
+
+1. Sube este repositorio a GitHub.
+2. Conéctalo a [Vercel](https://vercel.com) (o Netlify) para desplegarlo — detecta Vite automáticamente.
+3. Si configuraste el Cloudflare Worker, agrega las variables de entorno `VITE_CF_WORKER_URL` y `VITE_CF_UPLOAD_KEY` en la configuración del proyecto de Vercel.

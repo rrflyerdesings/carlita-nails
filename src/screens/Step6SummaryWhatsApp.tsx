@@ -8,8 +8,10 @@ import { motion, AnimatePresence } from 'motion/react';
 import { AppState } from '../types';
 import { CONFIG } from '../config/config';
 import { ArrowLeft, Send, CheckCircle2, AlertCircle, FileText, Calendar, Clock, Image as ImageIcon, User, Phone } from 'lucide-react';
-import { calculatePrice, getServiceDescription, formatSpanishDate, generateWhatsAppLink } from '../utils/whatsapp';
+import { getServiceDescription, formatSpanishDate, generateWhatsAppLink } from '../utils/whatsapp';
 import { formatCurrency } from '../utils/currency';
+import { useAssets } from '../context/AssetContext';
+import { createBooking } from '../utils/cloudflare';
 
 interface Step6SummaryWhatsAppProps {
   state: AppState;
@@ -17,17 +19,18 @@ interface Step6SummaryWhatsAppProps {
 }
 
 export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWhatsAppProps) {
-  const price = calculatePrice(state);
-  const serviceText = getServiceDescription(state);
+  const { getRetiroPrevio, getCategories } = useAssets();
+  const categories = getCategories();
+  const price = state.precioEstimado;
+  const serviceText = getServiceDescription(state, categories);
   const dateText = formatSpanishDate(state.fecha);
   const timeText = state.hora || 'No seleccionado';
-  const whatsappUrl = generateWhatsAppLink(state);
 
   // Premium interaction states for WhatsApp button
   const [ripples, setRipples] = useState<{ id: number; x: number; y: number }[]>([]);
   const [isTapped, setIsTapped] = useState(false);
 
-  const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+  const handleWhatsAppClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
 
     // Calculate high-fidelity ripple coordinates
@@ -35,9 +38,30 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    const id = Date.now();
-    setRipples((prev) => [...prev, { id, x, y }]);
+    const rippleId = Date.now();
+    setRipples((prev) => [...prev, { id: rippleId, x, y }]);
     setIsTapped(true);
+
+    // Save the booking so it can be confirmed and get a 2-hour-before reminder,
+    // then include that confirmation link in the WhatsApp message.
+    let confirmUrl: string | undefined;
+    try {
+      const bookingId = await createBooking({
+        nombre: state.nombre,
+        telefono: state.telefono,
+        servicio: serviceText,
+        precio: state.flujoSeleccionado === 'galeria' ? null : price,
+        fecha: state.fecha || '',
+        hora: state.hora || '',
+      });
+      if (bookingId) {
+        confirmUrl = `${window.location.origin}${window.location.pathname}#confirmar?id=${bookingId}`;
+      }
+    } catch (err) {
+      console.warn('Could not save booking, continuing without a confirmation link:', err);
+    }
+
+    const whatsappUrl = generateWhatsAppLink(state, getRetiroPrevio().precio, categories, confirmUrl);
 
     // Open WhatsApp link immediately after the custom animation completes
     setTimeout(() => {
@@ -193,17 +217,17 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
           <div className="pt-3.5">
             <div className="p-4 bg-gradient-to-br from-white/90 to-[#f37b9b]/10 rounded-[18px] border border-[#f37b9b]/25 flex flex-col items-center justify-center text-center shadow-xs">
               <span className="text-[10px] font-display font-bold text-[#f37b9b] uppercase tracking-widest">
-                Total Estimado
+                {state.flujoSeleccionado === 'galeria' ? 'Precio' : 'Total Estimado'}
               </span>
               <motion.span
                 key={price}
                 initial={{ scale: 0.94, opacity: 0.8 }}
                 animate={{ scale: 1, opacity: 1 }}
                 transition={{ type: 'spring', stiffness: 350, damping: 15 }}
-                className="notranslate font-display font-black text-3xl sm:text-4xl text-[#f37b9b] mt-0.5 tracking-tight"
+                className={`notranslate font-display font-black ${state.flujoSeleccionado === 'galeria' ? 'text-base sm:text-lg' : 'text-3xl sm:text-4xl'} text-[#f37b9b] mt-0.5 tracking-tight`}
                 translate="no"
               >
-                {formatCurrency(price)}
+                {state.flujoSeleccionado === 'galeria' ? 'A confirmar según diseño' : formatCurrency(price)}
               </motion.span>
             </div>
           </div>
@@ -237,7 +261,7 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
           <div className="absolute -inset-1 rounded-2xl bg-[#f37b9b] opacity-30 blur-lg transition-opacity duration-500 group-hover/whatsapp:opacity-60 pointer-events-none" />
 
           <motion.a
-            href={whatsappUrl}
+            href="#"
             target="_blank"
             rel="noopener noreferrer"
             onClick={handleWhatsAppClick}

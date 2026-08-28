@@ -1,0 +1,15 @@
+name = "carlita-nails-assets"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+
+[[r2_buckets]]
+binding = "ASSETS_BUCKET"
+bucket_name = "carlita-nails-assets"
+
+# Runs every 10 minutes to check for appointments starting in ~2 hours and send a reminder push.
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+# Public VAPID key for Web Push — safe to expose, this is not a secret.
+VAPID_PUBLIC_KEY = "BNBSJ8WSNktX6sKAic9ZaORFxOf_cLvj1loF-hMclDitdV2J3X1twyb13UPt69ESKn43aae-ZHEEmT2hlrnQ9Yg"

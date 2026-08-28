@@ -47,7 +47,7 @@ export default function VideoTransition({ onComplete }: VideoTransitionProps) {
 
   return (
     <motion.div
-      className="absolute inset-0 z-[100] bg-[#fbcac5] flex flex-col items-center justify-center p-6 text-center select-none"
+      className="absolute inset-0 z-[100] bg-[#f9c4b5] flex flex-col items-center justify-center p-6 text-center select-none"
       initial={{ opacity: 0 }}
       animate={isExiting ? { opacity: 0 } : { opacity: 1 }}
       transition={{ duration: 0.35, ease: 'easeOut' }}

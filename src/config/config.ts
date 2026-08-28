@@ -8,7 +8,7 @@ export interface Service {
   nombre: string;
   precio: number;
   descripcion: string;
-  categoria: 'nuevo_set' | 'relleno' | 'retiro' | 'adicional';
+  categoria: string;
   icono: string;
   activo: boolean;
   visible?: boolean;
@@ -20,6 +20,18 @@ export interface Service {
     positionY?: number;
     fitMode?: string;
   };
+}
+
+export interface Category {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  badge: string;
+  badgeIcon: string; // Lucide icon name
+  tituloDetalle: string; // Heading shown on the design/details step
+  tipo: 'lista' | 'relleno'; // 'relleno' renders the bespoke multi-step refill configurator
+  preguntaRetiroPrevio: boolean; // Ask "do you need a removal first?" before showing designs
+  activo: boolean;
 }
 
 export interface BusinessConfig {
@@ -44,6 +56,13 @@ export interface BusinessConfig {
     avisoImgenes: string;
   };
   servicios: Service[];
+  categorias: Category[];
+  retiroPrevio: {
+    precio: number;
+    pregunta: string;
+    opcionSi: string;
+    opcionNo: string;
+  };
   rellenoOpciones: {
     tipos: { id: string; nombre: string; precio: number; descripcion: string }[];
     reparacion: { id: string; nombre: string; precio: number }[];
@@ -192,6 +211,47 @@ export const CONFIG: BusinessConfig = {
       activo: true
     }
   ],
+  categorias: [
+    {
+      id: "nuevo_set",
+      nombre: "Nuevo Set",
+      descripcion: "Diseña unas uñas completamente nuevas.",
+      badge: "Más solicitado",
+      badgeIcon: "Star",
+      tituloDetalle: "Selecciona tu diseño",
+      tipo: "lista",
+      preguntaRetiroPrevio: true,
+      activo: true
+    },
+    {
+      id: "relleno",
+      nombre: "Relleno",
+      descripcion: "Dale mantenimiento a tus uñas actuales.",
+      badge: "Recomendado",
+      badgeIcon: "Award",
+      tituloDetalle: "Personaliza tu Relleno",
+      tipo: "relleno",
+      preguntaRetiroPrevio: false,
+      activo: true
+    },
+    {
+      id: "retiro",
+      nombre: "Retiro",
+      descripcion: "Retira tus uñas de forma segura.",
+      badge: "Servicio popular",
+      badgeIcon: "Flame",
+      tituloDetalle: "Selecciona tipo de retiro",
+      tipo: "lista",
+      preguntaRetiroPrevio: false,
+      activo: true
+    }
+  ],
+  retiroPrevio: {
+    precio: 30,
+    pregunta: "¿Tienes las uñas totalmente naturales o necesitas que te haga un retiro antes?",
+    opcionSi: "Necesito retiro",
+    opcionNo: "Tengo uñas naturales"
+  },
   rellenoOpciones: {
     tipos: [
       {

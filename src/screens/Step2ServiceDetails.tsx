@@ -8,15 +8,18 @@ import { motion, AnimatePresence } from 'motion/react';
 import { AppState, FlowType, RellenoState } from '../types';
 import { CONFIG, Service } from '../config/config';
 import ServiceCard from '../components/ServiceCard';
-import { ArrowLeft, ArrowRight, Sparkles, Check } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Sparkles, Check, HelpCircle } from 'lucide-react';
 import { useAssets } from '../context/AssetContext';
+import AssetRenderer from '../components/AssetRenderer';
 import { formatCurrency } from '../utils/currency';
 
 interface Step2ServiceDetailsProps {
   category: FlowType;
   selectedService: Service | null;
+  retiroPrevio: boolean | null;
   rellenoDetalles: RellenoState;
   onSelectService: (service: Service) => void;
+  onSetRetiroPrevio: (needsRetiro: boolean) => void;
   onSelectRellenoDetalles: (updater: (prev: RellenoState) => RellenoState) => void;
   nextStep: () => void;
   prevStep: () => void;
@@ -25,14 +28,23 @@ interface Step2ServiceDetailsProps {
 export default function Step2ServiceDetails({
   category,
   selectedService,
+  retiroPrevio,
   rellenoDetalles,
   onSelectService,
+  onSetRetiroPrevio,
   onSelectRellenoDetalles,
   nextStep,
   prevStep,
 }: Step2ServiceDetailsProps) {
-  const { getServices } = useAssets();
+  const { getServices, getRetiroPrevio, getRetiroPrevioIcon, getCategories } = useAssets();
+  const retiroPrevioConfig = getRetiroPrevio();
   const [clickPending, setClickPending] = React.useState<string | null>(null);
+
+  const categoryMeta = getCategories().find((c) => c.id === category);
+  const isRelleno = categoryMeta?.tipo === 'relleno';
+
+  // Ask first whether a prior removal is needed before showing designs, if this category opted into it
+  const showRetiroPrevioQuestion = !isRelleno && !!categoryMeta?.preguntaRetiroPrevio && retiroPrevio === null;
 
   // Filter services by active category
   const filteredServices = getServices().filter(
@@ -41,17 +53,14 @@ export default function Step2ServiceDetails({
 
   // Check if current step is valid for progressing (only relevant to 'relleno' or manually)
   const isValid = () => {
-    if (category === 'nuevo_set' || category === 'retiro') {
-      return !!selectedService;
-    }
-    if (category === 'relleno') {
+    if (isRelleno) {
       return (
         !!rellenoDetalles.tipoId &&
         !!rellenoDetalles.reparacionesId &&
         !!rellenoDetalles.cambioDisenoId
       );
     }
-    return false;
+    return !!selectedService;
   };
 
   // Microinteraction: on click service, auto-advance for single selections
@@ -102,20 +111,76 @@ export default function Step2ServiceDetails({
         </button>
         <div className="min-w-0">
           <span className="text-[10px] font-display font-bold uppercase tracking-wider text-[#f37b9b]">
-            {category === 'nuevo_set' ? 'Nuevo Set' : category === 'relleno' ? 'Mantenimiento' : 'Retiro'}
+            {categoryMeta?.nombre || 'Servicio'}
           </span>
           <h2 className="font-display font-extrabold text-lg sm:text-xl text-brand-dark tracking-tight leading-tight truncate">
-            {category === 'nuevo_set'
-              ? 'Selecciona tu diseño'
-              : category === 'relleno'
-              ? 'Personaliza tu Relleno'
-              : 'Selecciona tipo de retiro'}
+            {showRetiroPrevioQuestion
+              ? '¿Cómo están tus uñas?'
+              : categoryMeta?.tituloDetalle || 'Selecciona una opción'}
           </h2>
         </div>
       </div>
 
+      {/* Preliminary question: does the client need a removal before the new set? */}
+      {showRetiroPrevioQuestion && (
+        <motion.div
+          variants={containerVariants}
+          initial="hidden"
+          animate="show"
+          className="space-y-3.5 px-0.5"
+          id="retiro-previo-question"
+        >
+          <motion.div
+            variants={itemVariants}
+            className="relative overflow-hidden bg-white/45 backdrop-blur-md p-4 sm:p-5 rounded-[22px] border border-white/25 shadow-premium flex items-start gap-3"
+          >
+            <div className="absolute -right-8 -top-8 w-24 h-24 rounded-full bg-[#f37b9b]/10 blur-2xl pointer-events-none" />
+            <div className="relative shrink-0 w-9 h-9 rounded-full bg-[#f37b9b]/12 text-[#f37b9b] flex items-center justify-center">
+              <HelpCircle className="w-4.5 h-4.5" strokeWidth={2.2} />
+            </div>
+            <p className="relative font-sans text-sm text-brand-dark/85 leading-relaxed pt-1">
+              {retiroPrevioConfig.pregunta}
+            </p>
+          </motion.div>
+
+          <motion.button
+            variants={itemVariants}
+            type="button"
+            onClick={() => onSetRetiroPrevio(false)}
+            className="group w-full text-left p-4 rounded-2xl border border-white/20 bg-white/45 hover:border-[#f37b9b]/30 hover:bg-white/60 transition-all duration-300 cursor-pointer active:scale-[0.985] flex items-center gap-3.5"
+          >
+            <div className="relative overflow-hidden shrink-0 w-11 h-11 rounded-[14px] bg-[#f37b9b]/10 text-[#f37b9b] flex items-center justify-center transition-transform group-hover:scale-105">
+              <AssetRenderer asset={getRetiroPrevioIcon('no')} className="w-5 h-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="font-display font-bold text-sm text-brand-dark">{retiroPrevioConfig.opcionNo}</p>
+              <p className="font-sans text-[11px] text-brand-dark/60 mt-0.5">Sin costo adicional.</p>
+            </div>
+            <div className="shrink-0 w-4.5 h-4.5 rounded-full border border-brand-dark/15 group-hover:border-[#f37b9b]/50 transition-colors" />
+          </motion.button>
+
+          <motion.button
+            variants={itemVariants}
+            type="button"
+            onClick={() => onSetRetiroPrevio(true)}
+            className="group w-full text-left p-4 rounded-2xl border border-white/20 bg-white/45 hover:border-[#f37b9b]/30 hover:bg-white/60 transition-all duration-300 cursor-pointer active:scale-[0.985] flex items-center gap-3.5"
+          >
+            <div className="relative overflow-hidden shrink-0 w-11 h-11 rounded-[14px] bg-[#f37b9b] text-white flex items-center justify-center shadow-[0_4px_12px_rgba(243,123,155,0.35)] transition-transform group-hover:scale-105">
+              <AssetRenderer asset={getRetiroPrevioIcon('si')} className="w-5 h-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="font-display font-bold text-sm text-brand-dark">{retiroPrevioConfig.opcionSi}</p>
+              <p className="font-sans text-[11px] text-brand-dark/60 mt-0.5">Se agrega antes de tu nuevo set.</p>
+            </div>
+            <span translate="no" className="notranslate font-display font-bold text-sm text-[#f37b9b] shrink-0">
+              {`+${formatCurrency(retiroPrevioConfig.precio)}`}
+            </span>
+          </motion.button>
+        </motion.div>
+      )}
+
       {/* Render based on Category */}
-      {(category === 'nuevo_set' || category === 'retiro') && (
+      {!showRetiroPrevioQuestion && !isRelleno && (
         <motion.div 
           variants={containerVariants}
           initial="hidden"
@@ -133,14 +198,14 @@ export default function Step2ServiceDetails({
                 icono={service.icono}
                 seleccionado={selectedService?.id === service.id}
                 onClick={() => handleServiceClick(service)}
-                showPricePrefix={category === 'nuevo_set'}
+                showPricePrefix={true}
               />
             </motion.div>
           ))}
         </motion.div>
       )}
 
-      {category === 'relleno' && (
+      {isRelleno && (
         <motion.div 
           variants={containerVariants}
           initial="hidden"
@@ -286,7 +351,7 @@ export default function Step2ServiceDetails({
       )}
 
       {/* Button Action - Only visible or clickable when category is relleno (other categories auto-advance) */}
-      {category === 'relleno' && (
+      {isRelleno && (
         <motion.div 
           initial={{ opacity: 0, y: 5 }}
           animate={{ opacity: 1, y: 0 }}

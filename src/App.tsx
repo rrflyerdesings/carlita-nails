@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { AppState, FlowType, RellenoState } from './types';
 import { CONFIG, Service } from './config/config';
 import { calculatePrice } from './utils/whatsapp';
@@ -27,10 +28,13 @@ import Step6SummaryWhatsApp from './screens/Step6SummaryWhatsApp';
 import nombreLogoImg from './screens/carlita-nails-logo-transparent.png';
 import { AssetProvider, useAssets } from './context/AssetContext';
 import AdminPanel from './components/AdminPanel';
+import GalleryModal from './components/GalleryModal';
+import ConfirmBooking from './screens/ConfirmBooking';
 
 const INITIAL_STATE: AppState = {
   flujoSeleccionado: null,
   servicio: null,
+  retiroPrevio: null,
   rellenoDetalles: {
     tipoId: null,
     reparacionesId: null,
@@ -45,22 +49,24 @@ const INITIAL_STATE: AppState = {
 };
 
 function BookingWizard() {
-  const { getIntroVideo } = useAssets();
+  const { getIntroVideo, getRetiroPrevio, getGalleryImages, getCategories } = useAssets();
   const introVideoSrc = getIntroVideo();
   const [step, setStep] = useState<number>(0); // 0 is Welcome, 1-6 are the booking wizard steps
   const [state, setState] = useState<AppState>(INITIAL_STATE);
   const [hasPlayedIntroVideo, setHasPlayedIntroVideo] = useState<boolean>(false);
   const [isTransitioningVideo, setIsTransitioningVideo] = useState<boolean>(false);
+  const [showGallery, setShowGallery] = useState<boolean>(false);
 
   // Recalculate price in state whenever state parameters change
   useEffect(() => {
-    const computedPrice = calculatePrice(state);
+    const computedPrice = calculatePrice(state, getRetiroPrevio().precio, getCategories());
     if (computedPrice !== state.precioEstimado) {
       setState((prev) => ({ ...prev, precioEstimado: computedPrice }));
     }
   }, [
     state.flujoSeleccionado,
     state.servicio,
+    state.retiroPrevio,
     state.rellenoDetalles.tipoId,
     state.rellenoDetalles.reparacionesId,
     state.rellenoDetalles.cambioDisenoId,
@@ -114,6 +120,7 @@ function BookingWizard() {
           ...prev,
           flujoSeleccionado: category,
           servicio: null,
+          retiroPrevio: null,
           rellenoDetalles: {
             tipoId: null,
             reparacionesId: null,
@@ -130,6 +137,38 @@ function BookingWizard() {
       ...prev,
       servicio: service,
     }));
+  };
+
+  const handleSetRetiroPrevio = (needsRetiro: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      retiroPrevio: needsRetiro,
+    }));
+  };
+
+  const handleSelectGalleryImage = (image: string) => {
+    setState((prev) => ({
+      ...prev,
+      flujoSeleccionado: 'galeria',
+      servicio: null,
+      retiroPrevio: null,
+      rellenoDetalles: { tipoId: null, reparacionesId: null, cambioDisenoId: null },
+      imagenes: [image],
+    }));
+    setShowGallery(false);
+    setHasPlayedIntroVideo(true);
+    setStep(3);
+  };
+
+  // Used only when the client jumped straight from the gallery: going back from
+  // date/time should return to Welcome, since there's no category/design step to return to.
+  const handlePrevFromDateTimeInGalleryFlow = () => {
+    setState((prev) => ({
+      ...prev,
+      flujoSeleccionado: null,
+      imagenes: [],
+    }));
+    setStep(0);
   };
 
   const handleSelectRellenoDetalles = (
@@ -177,13 +216,17 @@ function BookingWizard() {
   };
 
   return (
-    <div 
-      className="min-h-screen flex flex-col justify-start items-center pb-12 pt-2 md:pt-8 bg-brand-bg"
+    <div
+      className={`min-h-screen flex flex-col justify-start items-center pb-12 pt-2 md:pt-8 transition-colors duration-300 ${
+        isTransitioningVideo ? 'bg-[#f9c4b5]' : 'bg-brand-bg'
+      }`}
       id="wendy-app-root"
     >
       {/* Outer App Frame (Mobile-first centered container) */}
-      <div 
-        className="w-full max-w-lg md:border md:border-brand-pink/15 md:rounded-[40px] md:shadow-premium-lg flex flex-col min-h-[92vh] md:min-h-[85vh] overflow-hidden relative bg-brand-bg"
+      <div
+        className={`w-full max-w-lg md:border md:border-brand-pink/15 md:rounded-[40px] md:shadow-premium-lg flex flex-col min-h-[92vh] md:min-h-[85vh] overflow-hidden relative transition-colors duration-300 ${
+          isTransitioningVideo ? 'bg-[#f9c4b5]' : 'bg-brand-bg'
+        }`}
       >
         
         {/* Subtle decorative gold light flare */}
@@ -225,7 +268,7 @@ function BookingWizard() {
             />
           ) : (
             <>
-              {step === 0 && <Welcome onStart={startFlow} />}
+              {step === 0 && <Welcome onStart={startFlow} onOpenGallery={() => setShowGallery(true)} />}
 
               {step === 1 && (
                 <Step1ServiceCategory
@@ -239,8 +282,10 @@ function BookingWizard() {
                 <Step2ServiceDetails
                   category={state.flujoSeleccionado}
                   selectedService={state.servicio}
+                  retiroPrevio={state.retiroPrevio}
                   rellenoDetalles={state.rellenoDetalles}
                   onSelectService={handleSelectService}
+                  onSetRetiroPrevio={handleSetRetiroPrevio}
                   onSelectRellenoDetalles={handleSelectRellenoDetalles}
                   nextStep={nextStep}
                   prevStep={prevStep}
@@ -254,7 +299,7 @@ function BookingWizard() {
                   onSelectDate={handleSelectDate}
                   onSelectTime={handleSelectTime}
                   nextStep={nextStep}
-                  prevStep={prevStep}
+                  prevStep={state.flujoSeleccionado === 'galeria' ? handlePrevFromDateTimeInGalleryFlow : prevStep}
                 />
               )}
 
@@ -295,6 +340,16 @@ function BookingWizard() {
           </div>
         )}
       </div>
+
+      <AnimatePresence>
+        {showGallery && (
+          <GalleryModal
+            images={getGalleryImages()}
+            onClose={() => setShowGallery(false)}
+            onSelectImage={handleSelectGalleryImage}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -312,6 +367,10 @@ function AppContent() {
 
   if (hash === '#admin') {
     return <AdminPanel renderPreview={() => <BookingWizard />} />;
+  }
+
+  if (hash.startsWith('#confirmar')) {
+    return <ConfirmBooking />;
   }
 
   return <BookingWizard />;

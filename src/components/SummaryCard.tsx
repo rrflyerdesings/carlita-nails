@@ -8,17 +8,19 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Calendar, Clock, Gem } from 'lucide-react';
 import { CONFIG } from '../config/config';
 import { AppState } from '../types';
-import { calculatePrice, getServiceDescription, formatSpanishDate } from '../utils/whatsapp';
+import { getServiceDescription, formatSpanishDate } from '../utils/whatsapp';
 import { formatCurrency } from '../utils/currency';
+import { useAssets } from '../context/AssetContext';
 
 interface SummaryCardProps {
   state: AppState;
 }
 
 export default function SummaryCard({ state }: SummaryCardProps) {
+  const { getCategories } = useAssets();
   const isSelected = !!state.flujoSeleccionado;
-  const price = calculatePrice(state);
-  const serviceText = getServiceDescription(state);
+  const price = state.precioEstimado;
+  const serviceText = getServiceDescription(state, getCategories());
   const dateText = state.fecha ? formatSpanishDate(state.fecha) : null;
   const timeText = state.hora;
 
@@ -71,16 +73,16 @@ export default function SummaryCard({ state }: SummaryCardProps) {
         {/* Right: Price Bubble with subtle spring animation */}
         <div className="text-right shrink-0 flex flex-col items-end justify-center">
           <span className="text-[9px] uppercase tracking-widest font-display font-bold text-brand-dark/40">
-            Total estimado
+            {state.flujoSeleccionado === 'galeria' ? 'Precio' : 'Total estimado'}
           </span>
-          <motion.span 
+          <motion.span
             key={price}
             initial={{ scale: 0.95 }}
             animate={{ scale: 1 }}
-            className="notranslate font-display font-black text-lg sm:text-xl text-[#f37b9b]"
+            className={`notranslate font-display font-black ${state.flujoSeleccionado === 'galeria' ? 'text-[11px] sm:text-xs' : 'text-lg sm:text-xl'} text-[#f37b9b]`}
             translate="no"
           >
-            {formatCurrency(price)}
+            {state.flujoSeleccionado === 'galeria' ? 'A confirmar' : formatCurrency(price)}
           </motion.span>
         </div>
       </div>

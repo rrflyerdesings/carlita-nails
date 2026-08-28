@@ -6,13 +6,15 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import defaultLogo from '../screens/logocarlita.png';
 import defaultIntroVideo from '../screens/video.mp4';
-import { CONFIG, Service } from '../config/config';
-import { 
-  getSupabase, 
-  uploadAssetToSupabase, 
-  saveConfigToSupabase, 
-  loadConfigFromSupabase 
-} from '../utils/supabase';
+import { CONFIG, Service, Category } from '../config/config';
+import {
+  isCloudflareConfigured,
+  isCloudflareAssetUrl,
+  uploadAssetToCloudflare,
+  saveConfigToCloudflare,
+  loadConfigFromCloudflare,
+  slugify,
+} from '../utils/cloudflare';
 
 export interface AssetInfo {
   type: 'icon' | 'image';
@@ -25,10 +27,10 @@ export interface AssetInfo {
 
 export interface AssetConfig {
   logo: string;
-  categoryIcons: {
-    nuevo_set: AssetInfo;
-    relleno: AssetInfo;
-    retiro: AssetInfo;
+  categoryIcons: Record<string, AssetInfo>;
+  retiroPrevioIcons: {
+    no: AssetInfo;
+    si: AssetInfo;
   };
   serviceIcons: Record<string, AssetInfo>;
   introVideo: string;
@@ -40,6 +42,10 @@ export const DEFAULT_ASSETS: AssetConfig = {
     nuevo_set: { type: 'icon', value: 'Sparkles' },
     relleno: { type: 'icon', value: 'RefreshCw' },
     retiro: { type: 'icon', value: 'Trash2' },
+  },
+  retiroPrevioIcons: {
+    no: { type: 'icon', value: 'Leaf' },
+    si: { type: 'icon', value: 'Eraser' },
   },
   serviceIcons: {
     set_naturales: { type: 'icon', value: 'Sparkles' },
@@ -57,30 +63,46 @@ export const DEFAULT_ASSETS: AssetConfig = {
   introVideo: defaultIntroVideo,
 };
 
+export interface RetiroPrevioConfig {
+  precio: number;
+  pregunta: string;
+  opcionSi: string;
+  opcionNo: string;
+}
+
 const LOCAL_STORAGE_KEY_ASSETS = 'wendyNailAssets';
 const LOCAL_STORAGE_KEY_SERVICES = 'wendyNailServices';
 const LOCAL_STORAGE_KEY_SOCIAL = 'wendyNailSocialLinks';
+const LOCAL_STORAGE_KEY_RETIRO_PREVIO = 'wendyNailRetiroPrevio';
+const LOCAL_STORAGE_KEY_GALLERY = 'wendyNailGallery';
+const LOCAL_STORAGE_KEY_CATEGORIES = 'wendyNailCategories';
 
 interface AssetContextType {
   savedAssets: AssetConfig;
   draftAssets: AssetConfig;
   savedServices: Service[];
   draftServices: Service[];
+  savedCategories: Category[];
+  draftCategories: Category[];
   savedSocialLinks: { tiktok: string; instagram: string };
   draftSocialLinks: { tiktok: string; instagram: string };
+  savedRetiroPrevio: RetiroPrevioConfig;
+  draftRetiroPrevio: RetiroPrevioConfig;
   isPreviewMode: boolean;
   isSaving: boolean;
   setIsPreviewMode: (val: boolean) => void;
   updateDraftLogo: (base64: string) => void;
-  updateDraftCategoryIcon: (category: 'nuevo_set' | 'relleno' | 'retiro', info: AssetInfo) => void;
+  updateDraftCategoryIcon: (category: string, info: AssetInfo) => void;
   updateDraftServiceIcon: (serviceId: string, info: AssetInfo) => void;
+  updateDraftRetiroPrevioIcon: (key: 'no' | 'si', info: AssetInfo) => void;
   updateDraftIntroVideo: (video: string) => void;
-  restoreOriginal: (type: 'logo' | 'category' | 'service' | 'video', id?: string) => void;
+  restoreOriginal: (type: 'logo' | 'category' | 'service' | 'video' | 'retiroPrevioIcon', id?: string) => void;
   saveChanges: () => Promise<{ success: boolean; error?: string }>;
   cancelChanges: () => void;
   getLogo: () => string;
-  getCategoryIcon: (category: 'nuevo_set' | 'relleno' | 'retiro') => AssetInfo;
+  getCategoryIcon: (category: string) => AssetInfo;
   getServiceIcon: (serviceId: string, fallbackEmoji: string) => AssetInfo;
+  getRetiroPrevioIcon: (key: 'no' | 'si') => AssetInfo;
   getIntroVideo: () => string;
   
   // New service and social actions
@@ -90,6 +112,23 @@ interface AssetContextType {
   updateDraftSocialLinks: (links: { tiktok: string; instagram: string }) => void;
   restoreOriginalServices: () => void;
   restoreOriginalSocialLinks: () => void;
+
+  // Category management (add/hide/delete categories)
+  getCategories: () => Category[];
+  updateDraftCategories: (categories: Category[]) => void;
+  restoreOriginalCategories: () => void;
+
+  // Retiro Previo (pre-set removal question) actions
+  getRetiroPrevio: () => RetiroPrevioConfig;
+  updateDraftRetiroPrevio: (config: RetiroPrevioConfig) => void;
+  restoreOriginalRetiroPrevio: () => void;
+
+  // Gallery (portfolio images clients can pick "I want exactly this" from)
+  savedGalleryImages: string[];
+  draftGalleryImages: string[];
+  getGalleryImages: () => string[];
+  addDraftGalleryImage: (base64: string) => void;
+  removeDraftGalleryImage: (index: number) => void;
 
   // Migration action & helper
   hasLocalResources: () => boolean;
@@ -105,6 +144,9 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
   const [savedServices, setSavedServices] = useState<Service[]>(CONFIG.servicios);
   const [draftServices, setDraftServices] = useState<Service[]>(CONFIG.servicios);
 
+  const [savedCategories, setSavedCategories] = useState<Category[]>(CONFIG.categorias);
+  const [draftCategories, setDraftCategories] = useState<Category[]>(CONFIG.categorias);
+
   const [savedSocialLinks, setSavedSocialLinks] = useState<{ tiktok: string; instagram: string }>({
     tiktok: CONFIG.socialLinks?.tiktok || '',
     instagram: CONFIG.socialLinks?.instagram || ''
@@ -113,6 +155,12 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     tiktok: CONFIG.socialLinks?.tiktok || '',
     instagram: CONFIG.socialLinks?.instagram || ''
   });
+
+  const [savedRetiroPrevio, setSavedRetiroPrevio] = useState<RetiroPrevioConfig>({ ...CONFIG.retiroPrevio });
+  const [draftRetiroPrevio, setDraftRetiroPrevio] = useState<RetiroPrevioConfig>({ ...CONFIG.retiroPrevio });
+
+  const [savedGalleryImages, setSavedGalleryImages] = useState<string[]>([]);
+  const [draftGalleryImages, setDraftGalleryImages] = useState<string[]>([]);
 
   const [isPreviewMode, setIsPreviewMode] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -123,6 +171,7 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     let localAssets: AssetConfig | null = null;
     let localServices: Service[] | null = null;
     let localSocial: { tiktok: string; instagram: string } | null = null;
+    let localRetiroPrevio: RetiroPrevioConfig | null = null;
 
     try {
       const stored = localStorage.getItem(LOCAL_STORAGE_KEY_ASSETS) ||
@@ -135,9 +184,12 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         localAssets = {
           logo: parsed.logo || DEFAULT_ASSETS.logo,
           categoryIcons: {
-            nuevo_set: parsed.categoryIcons?.nuevo_set || DEFAULT_ASSETS.categoryIcons.nuevo_set,
-            relleno: parsed.categoryIcons?.relleno || DEFAULT_ASSETS.categoryIcons.relleno,
-            retiro: parsed.categoryIcons?.retiro || DEFAULT_ASSETS.categoryIcons.retiro,
+            ...DEFAULT_ASSETS.categoryIcons,
+            ...(parsed.categoryIcons || {}),
+          },
+          retiroPrevioIcons: {
+            no: parsed.retiroPrevioIcons?.no || DEFAULT_ASSETS.retiroPrevioIcons.no,
+            si: parsed.retiroPrevioIcons?.si || DEFAULT_ASSETS.retiroPrevioIcons.si,
           },
           serviceIcons: {
             ...DEFAULT_ASSETS.serviceIcons,
@@ -168,6 +220,21 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
       console.error('Failed to load initial wendyNailServices from localStorage', e);
     }
 
+    let localCategories: Category[] | null = null;
+    try {
+      const storedCategories = localStorage.getItem(LOCAL_STORAGE_KEY_CATEGORIES);
+      if (storedCategories) {
+        const parsedCategories = JSON.parse(storedCategories);
+        if (Array.isArray(parsedCategories) && parsedCategories.length > 0) {
+          localCategories = parsedCategories;
+          setSavedCategories(parsedCategories);
+          setDraftCategories(parsedCategories);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to load initial wendyNailCategories from localStorage', e);
+    }
+
     try {
       const storedSocial = localStorage.getItem(LOCAL_STORAGE_KEY_SOCIAL) ||
                            localStorage.getItem('wendy_social') ||
@@ -187,13 +254,47 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
       console.error('Failed to load initial wendyNailSocialLinks from localStorage', e);
     }
 
-    // 2. Fetch Remote Config from Supabase and Smart-Merge
+    try {
+      const storedRetiroPrevio = localStorage.getItem(LOCAL_STORAGE_KEY_RETIRO_PREVIO);
+      if (storedRetiroPrevio) {
+        const parsed = JSON.parse(storedRetiroPrevio);
+        if (parsed && typeof parsed === 'object') {
+          localRetiroPrevio = {
+            precio: typeof parsed.precio === 'number' ? parsed.precio : CONFIG.retiroPrevio.precio,
+            pregunta: parsed.pregunta || CONFIG.retiroPrevio.pregunta,
+            opcionSi: parsed.opcionSi || CONFIG.retiroPrevio.opcionSi,
+            opcionNo: parsed.opcionNo || CONFIG.retiroPrevio.opcionNo,
+          };
+          setSavedRetiroPrevio(localRetiroPrevio);
+          setDraftRetiroPrevio(localRetiroPrevio);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to load initial wendyNailRetiroPrevio from localStorage', e);
+    }
+
+    let localGallery: string[] | null = null;
+    try {
+      const storedGallery = localStorage.getItem(LOCAL_STORAGE_KEY_GALLERY);
+      if (storedGallery) {
+        const parsed = JSON.parse(storedGallery);
+        if (Array.isArray(parsed)) {
+          localGallery = parsed;
+          setSavedGalleryImages(parsed);
+          setDraftGalleryImages(parsed);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to load initial wendyNailGallery from localStorage', e);
+    }
+
+    // 2. Fetch Remote Config from Cloudflare and Smart-Merge
     async function loadConfig() {
       try {
-        const remote = await loadConfigFromSupabase();
+        const remote = await loadConfigFromCloudflare();
         if (remote) {
-          console.log('Successfully loaded config from Supabase:', remote);
-          const { assets: remoteAssets, services: remoteServices, socialLinks: remoteSocial } = remote;
+          console.log('Successfully loaded config from Cloudflare:', remote);
+          const { assets: remoteAssets, services: remoteServices, socialLinks: remoteSocial, retiroPrevio: remoteRetiroPrevio, galleryImages: remoteGallery, categories: remoteCategories } = remote;
 
           // Helper to check if a value is a custom image (url, base64, custom-image)
           const isCustomImage = (val: any): boolean => {
@@ -310,19 +411,17 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
             }
           }
 
-          // Build merged categoryIcons
-          const mergedCategoryIcons: {
-            nuevo_set: AssetInfo;
-            relleno: AssetInfo;
-            retiro: AssetInfo;
-          } = {
-            nuevo_set: DEFAULT_ASSETS.categoryIcons.nuevo_set,
-            relleno: DEFAULT_ASSETS.categoryIcons.relleno,
-            retiro: DEFAULT_ASSETS.categoryIcons.retiro,
-          };
+          // Build merged categoryIcons (dynamic keys, since categories can be added/removed)
+          const allCategoryKeys = new Set([
+            ...Object.keys(DEFAULT_ASSETS.categoryIcons),
+            ...Object.keys(localAssets?.categoryIcons || {}),
+            ...Object.keys(remoteAssets?.categoryIcons || {}),
+          ]);
 
-          for (const catKey of ['nuevo_set', 'relleno', 'retiro'] as const) {
-            const def = DEFAULT_ASSETS.categoryIcons[catKey];
+          const mergedCategoryIcons: Record<string, AssetInfo> = {};
+
+          for (const catKey of allCategoryKeys) {
+            const def = DEFAULT_ASSETS.categoryIcons[catKey] || { type: 'icon', value: 'Sparkles' };
             const loc = localAssets?.categoryIcons?.[catKey];
             const rem = remoteAssets?.categoryIcons?.[catKey];
 
@@ -336,6 +435,30 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
               mergedCategoryIcons[catKey] = loc;
             } else {
               mergedCategoryIcons[catKey] = def;
+            }
+          }
+
+          // Build merged retiroPrevioIcons
+          const mergedRetiroPrevioIcons: { no: AssetInfo; si: AssetInfo } = {
+            no: DEFAULT_ASSETS.retiroPrevioIcons.no,
+            si: DEFAULT_ASSETS.retiroPrevioIcons.si,
+          };
+
+          for (const rpKey of ['no', 'si'] as const) {
+            const def = DEFAULT_ASSETS.retiroPrevioIcons[rpKey];
+            const loc = localAssets?.retiroPrevioIcons?.[rpKey];
+            const rem = remoteAssets?.retiroPrevioIcons?.[rpKey];
+
+            if (isCustomImage(rem)) {
+              mergedRetiroPrevioIcons[rpKey] = toAssetInfo(rem);
+            } else if (isCustomImage(loc)) {
+              mergedRetiroPrevioIcons[rpKey] = toAssetInfo(loc);
+            } else if (rem && rem.type === 'icon' && rem.value) {
+              mergedRetiroPrevioIcons[rpKey] = rem;
+            } else if (loc && loc.type === 'icon' && loc.value) {
+              mergedRetiroPrevioIcons[rpKey] = loc;
+            } else {
+              mergedRetiroPrevioIcons[rpKey] = def;
             }
           }
 
@@ -366,6 +489,7 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
           const mergedAssets: AssetConfig = {
             logo: mergedLogo,
             categoryIcons: mergedCategoryIcons,
+            retiroPrevioIcons: mergedRetiroPrevioIcons,
             serviceIcons: mergedServiceIcons,
             introVideo: mergedVideo,
           };
@@ -387,6 +511,18 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
             } catch (e) {}
           }
 
+          // Merged Categories
+          if (remoteCategories && Array.isArray(remoteCategories) && remoteCategories.length > 0) {
+            setSavedCategories(remoteCategories);
+            setDraftCategories(remoteCategories);
+            try {
+              localStorage.setItem(LOCAL_STORAGE_KEY_CATEGORIES, JSON.stringify(remoteCategories));
+            } catch (e) {}
+          } else if (localCategories) {
+            setSavedCategories(localCategories);
+            setDraftCategories(localCategories);
+          }
+
           // Merged Social Links
           if (remoteSocial) {
             const links = {
@@ -399,9 +535,36 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
               localStorage.setItem(LOCAL_STORAGE_KEY_SOCIAL, JSON.stringify(links));
             } catch (e) {}
           }
+
+          // Merged Retiro Previo config
+          if (remoteRetiroPrevio) {
+            const retiroPrevioCfg: RetiroPrevioConfig = {
+              precio: typeof remoteRetiroPrevio.precio === 'number' ? remoteRetiroPrevio.precio : (localRetiroPrevio?.precio ?? CONFIG.retiroPrevio.precio),
+              pregunta: remoteRetiroPrevio.pregunta || localRetiroPrevio?.pregunta || CONFIG.retiroPrevio.pregunta,
+              opcionSi: remoteRetiroPrevio.opcionSi || localRetiroPrevio?.opcionSi || CONFIG.retiroPrevio.opcionSi,
+              opcionNo: remoteRetiroPrevio.opcionNo || localRetiroPrevio?.opcionNo || CONFIG.retiroPrevio.opcionNo,
+            };
+            setSavedRetiroPrevio(retiroPrevioCfg);
+            setDraftRetiroPrevio(retiroPrevioCfg);
+            try {
+              localStorage.setItem(LOCAL_STORAGE_KEY_RETIRO_PREVIO, JSON.stringify(retiroPrevioCfg));
+            } catch (e) {}
+          }
+
+          // Merged Gallery Images (remote wins if present, else keep local)
+          if (Array.isArray(remoteGallery)) {
+            setSavedGalleryImages(remoteGallery);
+            setDraftGalleryImages(remoteGallery);
+            try {
+              localStorage.setItem(LOCAL_STORAGE_KEY_GALLERY, JSON.stringify(remoteGallery));
+            } catch (e) {}
+          } else if (localGallery) {
+            setSavedGalleryImages(localGallery);
+            setDraftGalleryImages(localGallery);
+          }
         }
       } catch (err) {
-        console.warn('Could not load config from Supabase:', err);
+        console.warn('Could not load config from Cloudflare:', err);
       }
     }
 
@@ -418,8 +581,20 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
   }, [savedServices]);
 
   useEffect(() => {
+    setDraftCategories(savedCategories);
+  }, [savedCategories]);
+
+  useEffect(() => {
     setDraftSocialLinks(savedSocialLinks);
   }, [savedSocialLinks]);
+
+  useEffect(() => {
+    setDraftRetiroPrevio(savedRetiroPrevio);
+  }, [savedRetiroPrevio]);
+
+  useEffect(() => {
+    setDraftGalleryImages(savedGalleryImages);
+  }, [savedGalleryImages]);
 
   const updateDraftLogo = (base64: string) => {
     setDraftAssets((prev) => ({
@@ -428,7 +603,7 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
-  const updateDraftCategoryIcon = (category: 'nuevo_set' | 'relleno' | 'retiro', info: AssetInfo) => {
+  const updateDraftCategoryIcon = (category: string, info: AssetInfo) => {
     setDraftAssets((prev) => ({
       ...prev,
       categoryIcons: {
@@ -448,6 +623,16 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
+  const updateDraftRetiroPrevioIcon = (key: 'no' | 'si', info: AssetInfo) => {
+    setDraftAssets((prev) => ({
+      ...prev,
+      retiroPrevioIcons: {
+        ...prev.retiroPrevioIcons,
+        [key]: info,
+      },
+    }));
+  };
+
   const updateDraftIntroVideo = (video: string) => {
     setDraftAssets((prev) => ({
       ...prev,
@@ -455,7 +640,7 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
-  const restoreOriginal = (type: 'logo' | 'category' | 'service' | 'video', id?: string) => {
+  const restoreOriginal = (type: 'logo' | 'category' | 'service' | 'video' | 'retiroPrevioIcon', id?: string) => {
     setDraftAssets((prev) => {
       if (type === 'logo') {
         return { ...prev, logo: DEFAULT_ASSETS.logo };
@@ -464,12 +649,11 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         return { ...prev, introVideo: DEFAULT_ASSETS.introVideo };
       }
       if (type === 'category' && id) {
-        const catKey = id as 'nuevo_set' | 'relleno' | 'retiro';
         return {
           ...prev,
           categoryIcons: {
             ...prev.categoryIcons,
-            [catKey]: { ...DEFAULT_ASSETS.categoryIcons[catKey] },
+            [id]: { ...(DEFAULT_ASSETS.categoryIcons[id] || { type: 'icon', value: 'Sparkles' }) },
           },
         };
       }
@@ -482,6 +666,16 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
           },
         };
       }
+      if (type === 'retiroPrevioIcon' && id) {
+        const key = id as 'no' | 'si';
+        return {
+          ...prev,
+          retiroPrevioIcons: {
+            ...prev.retiroPrevioIcons,
+            [key]: { ...DEFAULT_ASSETS.retiroPrevioIcons[key] },
+          },
+        };
+      }
       return prev;
     });
   };
@@ -489,60 +683,120 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
   const saveChanges = async (): Promise<{ success: boolean; error?: string }> => {
     setIsSaving(true);
     try {
-      const supabase = getSupabase();
-
       // Deep clone draft assets so we can update base64 values with public URLs
       const updatedAssets: AssetConfig = {
         logo: draftAssets.logo,
-        categoryIcons: {
-          nuevo_set: { ...draftAssets.categoryIcons.nuevo_set },
-          relleno: { ...draftAssets.categoryIcons.relleno },
-          retiro: { ...draftAssets.categoryIcons.retiro },
+        categoryIcons: Object.fromEntries(
+          Object.entries(draftAssets.categoryIcons).map(([k, v]) => [k, { ...(v as AssetInfo) }])
+        ),
+        retiroPrevioIcons: {
+          no: { ...draftAssets.retiroPrevioIcons.no },
+          si: { ...draftAssets.retiroPrevioIcons.si },
         },
         serviceIcons: { ...draftAssets.serviceIcons },
         introVideo: draftAssets.introVideo,
       };
+      const updatedGalleryImages: string[] = [...draftGalleryImages];
 
-      if (supabase) {
-        try {
-          // 1. Upload Logo if newly selected (base64)
-          if (updatedAssets.logo && updatedAssets.logo.startsWith('data:')) {
-            const publicUrl = await uploadAssetToSupabase(updatedAssets.logo, 'logos', 'main-logo');
+      const uploadFailures: string[] = [];
+
+      if (isCloudflareConfigured()) {
+        // Each upload is isolated: one failure must not block the others, and must
+        // not prevent whatever DID succeed from being written to config.json below.
+
+        // 1. Upload Logo if newly selected (base64)
+        if (updatedAssets.logo && updatedAssets.logo.startsWith('data:')) {
+          try {
+            const publicUrl = await uploadAssetToCloudflare(updatedAssets.logo, 'logos', 'main-logo');
             if (publicUrl) updatedAssets.logo = publicUrl;
+          } catch (err) {
+            console.warn('Failed to upload logo to Cloudflare:', err);
+            uploadFailures.push('logo');
           }
+        }
 
-          // 2. Upload Category Icons if newly selected (base64)
-          for (const key of ['nuevo_set', 'relleno', 'retiro'] as const) {
-            const catIcon = updatedAssets.categoryIcons[key];
-            if (catIcon.type === 'image' && catIcon.value && catIcon.value.startsWith('data:')) {
-              const publicUrl = await uploadAssetToSupabase(catIcon.value, 'categories', key);
+        // 2. Upload Category Icons if newly selected (base64)
+        for (const key of Object.keys(updatedAssets.categoryIcons)) {
+          const catIcon = updatedAssets.categoryIcons[key];
+          if (catIcon.type === 'image' && catIcon.value && catIcon.value.startsWith('data:')) {
+            try {
+              const publicUrl = await uploadAssetToCloudflare(catIcon.value, 'categories', key);
               if (publicUrl) catIcon.value = publicUrl;
+            } catch (err) {
+              console.warn(`Failed to upload category icon "${key}" to Cloudflare:`, err);
+              uploadFailures.push(`categoría ${key}`);
             }
           }
+        }
 
-          // 3. Upload Service Icons if newly selected (base64)
-          for (const serviceId of Object.keys(updatedAssets.serviceIcons)) {
-            const sIcon = updatedAssets.serviceIcons[serviceId];
-            if (sIcon.type === 'image' && sIcon.value && sIcon.value.startsWith('data:')) {
-              const publicUrl = await uploadAssetToSupabase(sIcon.value, 'services', `service-${serviceId}`);
+        // 2.5. Upload Retiro Previo Icons if newly selected (base64)
+        for (const key of ['no', 'si'] as const) {
+          const rpIcon = updatedAssets.retiroPrevioIcons[key];
+          if (rpIcon.type === 'image' && rpIcon.value && rpIcon.value.startsWith('data:')) {
+            try {
+              const publicUrl = await uploadAssetToCloudflare(rpIcon.value, 'categories', `retiro-previo-${key}`);
+              if (publicUrl) rpIcon.value = publicUrl;
+            } catch (err) {
+              console.warn(`Failed to upload retiro-previo icon "${key}" to Cloudflare:`, err);
+              uploadFailures.push(`ícono retiro previo ${key}`);
+            }
+          }
+        }
+
+        // 3. Upload Service Icons if newly selected (base64)
+        for (const serviceId of Object.keys(updatedAssets.serviceIcons)) {
+          const sIcon = updatedAssets.serviceIcons[serviceId];
+          if (sIcon.type === 'image' && sIcon.value && sIcon.value.startsWith('data:')) {
+            try {
+              const serviceName = draftServices.find((s) => s.id === serviceId)?.nombre || serviceId;
+              const publicUrl = await uploadAssetToCloudflare(sIcon.value, 'services', slugify(serviceName));
               if (publicUrl) sIcon.value = publicUrl;
+            } catch (err) {
+              console.warn(`Failed to upload service icon "${serviceId}" to Cloudflare:`, err);
+              uploadFailures.push(`servicio ${serviceId}`);
             }
           }
+        }
 
-          // 3.5. Upload Video if newly selected (base64)
-          if (updatedAssets.introVideo && updatedAssets.introVideo.startsWith('data:')) {
-            const publicUrl = await uploadAssetToSupabase(updatedAssets.introVideo, 'videos', 'intro-video');
+        // 3.5. Upload Video if newly selected (base64)
+        if (updatedAssets.introVideo && updatedAssets.introVideo.startsWith('data:')) {
+          try {
+            const publicUrl = await uploadAssetToCloudflare(updatedAssets.introVideo, 'videos', 'intro-video');
             if (publicUrl) updatedAssets.introVideo = publicUrl;
+          } catch (err) {
+            console.warn('Failed to upload intro video to Cloudflare:', err);
+            uploadFailures.push('video');
           }
+        }
 
-          // 4. Save combined config JSON to Supabase
-          await saveConfigToSupabase({
+        // 3.6. Upload new Gallery Images if any are newly selected (base64)
+        for (let i = 0; i < updatedGalleryImages.length; i++) {
+          const img = updatedGalleryImages[i];
+          if (img && img.startsWith('data:')) {
+            try {
+              const publicUrl = await uploadAssetToCloudflare(img, 'gallery', `gallery-${i}`);
+              if (publicUrl) updatedGalleryImages[i] = publicUrl;
+            } catch (err) {
+              console.warn(`Failed to upload gallery image #${i} to Cloudflare:`, err);
+              uploadFailures.push(`imagen de galería ${i + 1}`);
+            }
+          }
+        }
+
+        // 4. Save combined config JSON to Cloudflare — always attempted, even if some
+        // uploads above failed, so that whatever DID succeed isn't lost.
+        try {
+          await saveConfigToCloudflare({
             assets: updatedAssets,
             services: draftServices,
+            categories: draftCategories,
             socialLinks: draftSocialLinks,
+            retiroPrevio: draftRetiroPrevio,
+            galleryImages: updatedGalleryImages,
           });
-        } catch (cloudErr) {
-          console.warn('Could not sync assets to Supabase storage, saving locally:', cloudErr);
+        } catch (err) {
+          console.warn('Could not save config to Cloudflare:', err);
+          uploadFailures.push('configuración');
         }
       }
 
@@ -550,7 +804,10 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
       try {
         localStorage.setItem(LOCAL_STORAGE_KEY_ASSETS, JSON.stringify(updatedAssets));
         localStorage.setItem(LOCAL_STORAGE_KEY_SERVICES, JSON.stringify(draftServices));
+        localStorage.setItem(LOCAL_STORAGE_KEY_CATEGORIES, JSON.stringify(draftCategories));
         localStorage.setItem(LOCAL_STORAGE_KEY_SOCIAL, JSON.stringify(draftSocialLinks));
+        localStorage.setItem(LOCAL_STORAGE_KEY_RETIRO_PREVIO, JSON.stringify(draftRetiroPrevio));
+        localStorage.setItem(LOCAL_STORAGE_KEY_GALLERY, JSON.stringify(updatedGalleryImages));
       } catch (localErr) {
         console.warn('LocalStorage error:', localErr);
       }
@@ -558,7 +815,18 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
       // 6. Set saved active states
       setSavedAssets(updatedAssets);
       setSavedServices(draftServices);
+      setSavedCategories(draftCategories);
       setSavedSocialLinks(draftSocialLinks);
+      setSavedRetiroPrevio(draftRetiroPrevio);
+      setSavedGalleryImages(updatedGalleryImages);
+      setDraftGalleryImages(updatedGalleryImages);
+
+      if (uploadFailures.length > 0) {
+        return {
+          success: true,
+          error: `Cloudflare: no se pudo sincronizar ${uploadFailures.join(', ')}. Se guardó localmente; vuelve a intentar guardar cuando tengas mejor conexión.`,
+        };
+      }
 
       return { success: true };
     } catch (err: any) {
@@ -575,7 +843,10 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
   const cancelChanges = () => {
     setDraftAssets(savedAssets);
     setDraftServices(savedServices);
+    setDraftCategories(savedCategories);
     setDraftSocialLinks(savedSocialLinks);
+    setDraftRetiroPrevio(savedRetiroPrevio);
+    setDraftGalleryImages(savedGalleryImages);
   };
 
   const getLogo = (): string => {
@@ -590,7 +861,7 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     return DEFAULT_ASSETS.logo;
   };
 
-  const getCategoryIcon = (category: 'nuevo_set' | 'relleno' | 'retiro'): AssetInfo => {
+  const getCategoryIcon = (category: string): AssetInfo => {
     const current = isPreviewMode ? draftAssets : savedAssets;
     const cat = current?.categoryIcons?.[category];
     if (cat) {
@@ -617,7 +888,27 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
       }
       return cat;
     }
-    return DEFAULT_ASSETS.categoryIcons[category];
+    return DEFAULT_ASSETS.categoryIcons[category] || { type: 'icon', value: 'Sparkles' };
+  };
+
+  const getRetiroPrevioIcon = (key: 'no' | 'si'): AssetInfo => {
+    const current = isPreviewMode ? draftAssets : savedAssets;
+    const icon = current?.retiroPrevioIcons?.[key];
+    if (icon) {
+      if (icon.type === 'image' && icon.value) return icon;
+      if (typeof icon.value === 'string' && (icon.value.startsWith('http') || icon.value.startsWith('data:') || icon.value.startsWith('/') || icon.value.startsWith('blob:'))) {
+        return {
+          type: 'image',
+          value: icon.value,
+          scale: icon.scale ?? 1,
+          positionX: icon.positionX ?? 0,
+          positionY: icon.positionY ?? 0,
+          fitMode: icon.fitMode || 'cover',
+        };
+      }
+      return icon;
+    }
+    return DEFAULT_ASSETS.retiroPrevioIcons[key];
   };
 
   const getServiceIcon = (serviceId: string, fallbackEmoji: string): AssetInfo => {
@@ -713,6 +1004,18 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     return isPreviewMode ? draftServices : savedServices;
   };
 
+  const getCategories = (): Category[] => {
+    return isPreviewMode ? draftCategories : savedCategories;
+  };
+
+  const updateDraftCategories = (categories: Category[]) => {
+    setDraftCategories(categories);
+  };
+
+  const restoreOriginalCategories = () => {
+    setDraftCategories(CONFIG.categorias);
+  };
+
   const getSocialLinks = () => {
     return isPreviewMode ? draftSocialLinks : savedSocialLinks;
   };
@@ -738,18 +1041,45 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     setDraftSocialLinks(CONFIG.socialLinks || { tiktok: '', instagram: '' });
   };
 
+  const getRetiroPrevio = (): RetiroPrevioConfig => {
+    return isPreviewMode ? draftRetiroPrevio : savedRetiroPrevio;
+  };
+
+  const updateDraftRetiroPrevio = (config: RetiroPrevioConfig) => {
+    setDraftRetiroPrevio(config);
+  };
+
+  const restoreOriginalRetiroPrevio = () => {
+    setDraftRetiroPrevio({ ...CONFIG.retiroPrevio });
+  };
+
+  const getGalleryImages = (): string[] => {
+    return isPreviewMode ? draftGalleryImages : savedGalleryImages;
+  };
+
+  const addDraftGalleryImage = (base64: string) => {
+    setDraftGalleryImages((prev) => [...prev, base64]);
+  };
+
+  const removeDraftGalleryImage = (index: number) => {
+    setDraftGalleryImages((prev) => prev.filter((_, i) => i !== index));
+  };
+
   // Automated migration helpers
   const hasLocalResources = (): boolean => {
     const isLocal = (val: string) => {
       if (!val) return false;
-      if (val.startsWith('http') && val.includes('wendy-nail-assets')) return false;
+      if (val.startsWith('http') && isCloudflareAssetUrl(val)) return false;
       return true;
     };
 
     if (isLocal(savedAssets.logo)) return true;
-    if (savedAssets.categoryIcons.nuevo_set.type === 'image' && isLocal(savedAssets.categoryIcons.nuevo_set.value)) return true;
-    if (savedAssets.categoryIcons.relleno.type === 'image' && isLocal(savedAssets.categoryIcons.relleno.value)) return true;
-    if (savedAssets.categoryIcons.retiro.type === 'image' && isLocal(savedAssets.categoryIcons.retiro.value)) return true;
+    for (const key of Object.keys(savedAssets.categoryIcons)) {
+      const catIcon = savedAssets.categoryIcons[key];
+      if (catIcon.type === 'image' && isLocal(catIcon.value)) return true;
+    }
+    if (savedAssets.retiroPrevioIcons.no.type === 'image' && isLocal(savedAssets.retiroPrevioIcons.no.value)) return true;
+    if (savedAssets.retiroPrevioIcons.si.type === 'image' && isLocal(savedAssets.retiroPrevioIcons.si.value)) return true;
 
     for (const key of Object.keys(savedAssets.serviceIcons)) {
       const sIcon = savedAssets.serviceIcons[key];
@@ -764,17 +1094,18 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
   const migrateLocalAssets = async (): Promise<{ success: boolean; error?: string }> => {
     setIsSaving(true);
     try {
-      const supabase = getSupabase();
-      if (!supabase) {
-        throw new Error('Supabase no está configurado.');
+      if (!isCloudflareConfigured()) {
+        throw new Error('Cloudflare no está configurado.');
       }
 
       const updatedAssets: AssetConfig = {
         logo: savedAssets.logo,
-        categoryIcons: {
-          nuevo_set: { ...savedAssets.categoryIcons.nuevo_set },
-          relleno: { ...savedAssets.categoryIcons.relleno },
-          retiro: { ...savedAssets.categoryIcons.retiro },
+        categoryIcons: Object.fromEntries(
+          Object.entries(savedAssets.categoryIcons).map(([k, v]) => [k, { ...(v as AssetInfo) }])
+        ),
+        retiroPrevioIcons: {
+          no: { ...savedAssets.retiroPrevioIcons.no },
+          si: { ...savedAssets.retiroPrevioIcons.si },
         },
         serviceIcons: { ...savedAssets.serviceIcons },
         introVideo: savedAssets.introVideo,
@@ -786,19 +1117,19 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         customFileName: string
       ): Promise<string> => {
         if (!val) return val;
-        // If already on Supabase, don't re-upload
-        if (val.startsWith('http') && val.includes('wendy-nail-assets')) {
+        // If already on Cloudflare, don't re-upload
+        if (val.startsWith('http') && isCloudflareAssetUrl(val)) {
           return val;
         }
 
         if (val.startsWith('data:')) {
-          return await uploadAssetToSupabase(val, folder, customFileName);
+          return await uploadAssetToCloudflare(val, folder, customFileName);
         } else {
           // Local path or asset import
           try {
             const res = await fetch(val);
             const blob = await res.blob();
-            return await uploadAssetToSupabase(blob, folder, customFileName);
+            return await uploadAssetToCloudflare(blob, folder, customFileName);
           } catch (err) {
             console.error(`Failed to fetch and migrate local asset: ${val}`, err);
             return val;
@@ -810,10 +1141,18 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
       updatedAssets.logo = await uploadLocalOrBase64Asset(updatedAssets.logo, 'logos', 'main-logo');
 
       // 2. Categories
-      for (const key of ['nuevo_set', 'relleno', 'retiro'] as const) {
+      for (const key of Object.keys(updatedAssets.categoryIcons)) {
         const catIcon = updatedAssets.categoryIcons[key];
         if (catIcon.type === 'image') {
           catIcon.value = await uploadLocalOrBase64Asset(catIcon.value, 'categories', key);
+        }
+      }
+
+      // 2.5. Retiro Previo Icons
+      for (const key of ['no', 'si'] as const) {
+        const rpIcon = updatedAssets.retiroPrevioIcons[key];
+        if (rpIcon.type === 'image') {
+          rpIcon.value = await uploadLocalOrBase64Asset(rpIcon.value, 'categories', `retiro-previo-${key}`);
         }
       }
 
@@ -821,18 +1160,20 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
       for (const serviceId of Object.keys(updatedAssets.serviceIcons)) {
         const sIcon = updatedAssets.serviceIcons[serviceId];
         if (sIcon.type === 'image') {
-          sIcon.value = await uploadLocalOrBase64Asset(sIcon.value, 'services', `service-${serviceId}`);
+          const serviceName = savedServices.find((s) => s.id === serviceId)?.nombre || serviceId;
+          sIcon.value = await uploadLocalOrBase64Asset(sIcon.value, 'services', slugify(serviceName));
         }
       }
 
       // 4. Video
       updatedAssets.introVideo = await uploadLocalOrBase64Asset(updatedAssets.introVideo, 'videos', 'intro-video');
 
-      // 5. Save combined config JSON to Supabase
-      await saveConfigToSupabase({
+      // 5. Save combined config JSON to Cloudflare
+      await saveConfigToCloudflare({
         assets: updatedAssets,
         services: savedServices,
         socialLinks: savedSocialLinks,
+        retiroPrevio: savedRetiroPrevio,
       });
 
       // 6. Save to local cache as fallback (extremely clean and small now!)
@@ -858,14 +1199,19 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         draftAssets,
         savedServices,
         draftServices,
+        savedCategories,
+        draftCategories,
         savedSocialLinks,
         draftSocialLinks,
+        savedRetiroPrevio,
+        draftRetiroPrevio,
         isPreviewMode,
         isSaving,
         setIsPreviewMode,
         updateDraftLogo,
         updateDraftCategoryIcon,
         updateDraftServiceIcon,
+        updateDraftRetiroPrevioIcon,
         updateDraftIntroVideo,
         restoreOriginal,
         saveChanges,
@@ -873,6 +1219,7 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         getLogo,
         getCategoryIcon,
         getServiceIcon,
+        getRetiroPrevioIcon,
         getIntroVideo,
         getServices,
         getSocialLinks,
@@ -880,6 +1227,17 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         updateDraftSocialLinks,
         restoreOriginalServices,
         restoreOriginalSocialLinks,
+        getCategories,
+        updateDraftCategories,
+        restoreOriginalCategories,
+        getRetiroPrevio,
+        updateDraftRetiroPrevio,
+        restoreOriginalRetiroPrevio,
+        savedGalleryImages,
+        draftGalleryImages,
+        getGalleryImages,
+        addDraftGalleryImage,
+        removeDraftGalleryImage,
         hasLocalResources,
         migrateLocalAssets,
       }}

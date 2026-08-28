@@ -5,13 +5,14 @@
 
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Gem, ArrowRight, Instagram } from 'lucide-react';
+import { Gem, ArrowRight, Instagram, Images } from 'lucide-react';
 import Logo from '../components/Logo';
 import { CONFIG } from '../config/config';
 import { useAssets } from '../context/AssetContext';
 
 interface WelcomeProps {
   onStart: () => void;
+  onOpenGallery: () => void;
 }
 
 // Official minimalist TikTok SVG styled matching Lucide's strokes
@@ -48,11 +49,12 @@ const DecorativeSparkle = ({ className, style }: { className?: string; style?: R
 interface SocialButtonProps {
   icon: React.ReactNode;
   label: string;
-  url: string;
+  url?: string;
+  onAction?: () => void;
   ariaLabel: string;
 }
 
-function SocialButton({ icon, label, url, ariaLabel }: SocialButtonProps) {
+function SocialButton({ icon, label, url, onAction, ariaLabel }: SocialButtonProps) {
   const [ripples, setRipples] = React.useState<{ id: number; x: number; y: number }[]>([]);
 
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -64,8 +66,9 @@ function SocialButton({ icon, label, url, ariaLabel }: SocialButtonProps) {
 
     setRipples((prev) => [...prev, { id, x, y }]);
 
-    // Open link if configured
-    if (url) {
+    if (onAction) {
+      onAction();
+    } else if (url) {
       window.open(url, '_blank', 'noopener,noreferrer');
     } else {
       console.log(`Modo de prueba: Abriendo ${label} (enlace no configurado)`);
@@ -90,13 +93,13 @@ function SocialButton({ icon, label, url, ariaLabel }: SocialButtonProps) {
       whileHover={{ scale: 1.04, y: -0.5 }}
       whileTap={{ scale: 0.96 }}
       transition={{ type: 'spring', stiffness: 450, damping: 14 }}
-      className="relative overflow-hidden flex-1 flex items-center justify-center gap-2 h-11 px-3.5 rounded-xl bg-white/55 hover:bg-white/75 border border-white/50 text-brand-dark hover:border-brand-pink/30 hover:shadow-[0_4px_12px_rgba(212,140,140,0.18)] shadow-[0_2px_8px_rgba(212,140,140,0.06)] cursor-pointer transition-all duration-300"
+      className="relative overflow-hidden flex-1 flex items-center justify-center gap-1.5 h-10 px-2 rounded-xl bg-white/55 hover:bg-white/75 border border-white/50 text-brand-dark hover:border-brand-pink/30 hover:shadow-[0_4px_12px_rgba(212,140,140,0.18)] shadow-[0_2px_8px_rgba(212,140,140,0.06)] cursor-pointer transition-all duration-300"
     >
       {/* Light soft pink glow gradient on hover */}
       <div className="absolute inset-0 bg-gradient-to-r from-transparent via-[#f37b9b]/5 to-transparent opacity-0 hover:opacity-100 transition-opacity duration-500 pointer-events-none" />
-      
-      <span className="relative z-10 flex items-center gap-1.5 font-sans font-bold text-xs text-brand-dark/90 tracking-wide select-none">
-        <span className="opacity-95 text-[#f37b9b]">{icon}</span>
+
+      <span className="relative z-10 flex items-center gap-1 font-sans font-bold text-[10.5px] sm:text-xs text-brand-dark/90 tracking-wide select-none whitespace-nowrap">
+        <span className="opacity-95 text-[#f37b9b] shrink-0">{icon}</span>
         {label}
       </span>
 
@@ -122,7 +125,7 @@ function SocialButton({ icon, label, url, ariaLabel }: SocialButtonProps) {
   );
 }
 
-export default function Welcome({ onStart }: WelcomeProps) {
+export default function Welcome({ onStart, onOpenGallery }: WelcomeProps) {
   const { getSocialLinks } = useAssets();
   const socialLinks = getSocialLinks();
   const [isShining, setIsShining] = React.useState(false);
@@ -398,8 +401,14 @@ export default function Welcome({ onStart }: WelcomeProps) {
             </button>
           </div>
 
-          {/* Elegant and compact TikTok and Instagram buttons */}
-          <div className="flex gap-2.5 w-full items-center justify-between">
+          {/* Compact Gallery, TikTok and Instagram buttons */}
+          <div className="flex gap-2 w-full items-center justify-between">
+            <SocialButton
+              icon={<Images className="w-3.5 h-3.5" />}
+              label="Galería"
+              onAction={onOpenGallery}
+              ariaLabel="Abrir galería de diseños de Carlita Nails"
+            />
             <SocialButton
               icon={<Tiktok className="w-3.5 h-3.5" />}
               label="TikTok"

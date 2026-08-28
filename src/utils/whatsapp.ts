@@ -3,18 +3,24 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { CONFIG } from '../config/config';
+import { CONFIG, Category } from '../config/config';
 import { AppState } from '../types';
+
+function findCategory(categories: Category[], id: string | null): Category | undefined {
+  return categories.find((c) => c.id === id);
+}
 
 /**
  * Calculates the total estimated price based on the current application state.
  */
-export function calculatePrice(state: AppState): number {
-  if (state.flujoSeleccionado === 'nuevo_set' || state.flujoSeleccionado === 'retiro') {
-    return state.servicio ? state.servicio.precio : 0;
+export function calculatePrice(state: AppState, retiroPrevioPrecio: number = CONFIG.retiroPrevio.precio, categories: Category[] = CONFIG.categorias): number {
+  if (state.flujoSeleccionado === 'galeria') {
+    return 0;
   }
 
-  if (state.flujoSeleccionado === 'relleno') {
+  const categoryMeta = findCategory(categories, state.flujoSeleccionado);
+
+  if (categoryMeta?.tipo === 'relleno') {
     let price = 0;
     const detalles = state.rellenoDetalles;
 
@@ -33,22 +39,23 @@ export function calculatePrice(state: AppState): number {
     return price;
   }
 
-  return 0;
+  // Any other category (built-in "list" ones or a custom category) prices by the chosen service
+  let price = state.servicio ? state.servicio.precio : 0;
+  if (state.retiroPrevio) price += retiroPrevioPrecio;
+  return price;
 }
 
 /**
  * Returns a user-friendly description of the selected service details.
  */
-export function getServiceDescription(state: AppState): string {
-  if (state.flujoSeleccionado === 'nuevo_set') {
-    return state.servicio ? `Nuevo Set: ${state.servicio.nombre}` : 'Nuevo Set';
+export function getServiceDescription(state: AppState, categories: Category[] = CONFIG.categorias): string {
+  if (state.flujoSeleccionado === 'galeria') {
+    return 'Diseño elegido de la galería (ver foto adjunta)';
   }
 
-  if (state.flujoSeleccionado === 'retiro') {
-    return state.servicio ? `Retiro: ${state.servicio.nombre}` : 'Retiro de Uñas';
-  }
+  const categoryMeta = findCategory(categories, state.flujoSeleccionado);
 
-  if (state.flujoSeleccionado === 'relleno') {
+  if (categoryMeta?.tipo === 'relleno') {
     const tipo = CONFIG.rellenoOpciones.tipos.find(t => t.id === state.rellenoDetalles.tipoId);
     const rep = CONFIG.rellenoOpciones.reparacion.find(r => r.id === state.rellenoDetalles.reparacionesId);
     const cambio = CONFIG.rellenoOpciones.cambioDiseno.find(c => c.id === state.rellenoDetalles.cambioDisenoId);
@@ -58,7 +65,12 @@ export function getServiceDescription(state: AppState): string {
     if (rep && rep.precio > 0) parts.push(`reparación de ${rep.nombre.toLowerCase()}`);
     if (cambio && cambio.precio > 0) parts.push('con cambio de diseño');
 
-    return `Relleno (${parts.join(', ') || 'Sin detalles'})`;
+    return `${categoryMeta.nombre} (${parts.join(', ') || 'Sin detalles'})`;
+  }
+
+  if (categoryMeta) {
+    const base = state.servicio ? `${categoryMeta.nombre}: ${state.servicio.nombre}` : categoryMeta.nombre;
+    return state.retiroPrevio ? `${base} (con retiro previo)` : base;
   }
 
   return 'No seleccionado';
@@ -98,31 +110,33 @@ const EMOJI = {
   clock: String.fromCodePoint(0x1F552),
   camera: String.fromCodePoint(0x1F4F7),
   warning: String.fromCodePoint(0x26A0) + String.fromCodePoint(0xFE0F),
-  smile: String.fromCodePoint(0x1F60A)
+  smile: String.fromCodePoint(0x1F60A),
+  link: String.fromCodePoint(0x1F517)
 };
 
 /**
  * Generates the wa.me link with encoded text message.
  */
-export function generateWhatsAppLink(state: AppState): string {
+export function generateWhatsAppLink(state: AppState, retiroPrevioPrecio: number = CONFIG.retiroPrevio.precio, categories: Category[] = CONFIG.categorias, confirmUrl?: string): string {
   const nombre = state.nombre.trim();
   const telefono = state.telefono.trim();
-  const precio = calculatePrice(state);
+  const precio = calculatePrice(state, retiroPrevioPrecio, categories);
   const fecha = formatSpanishDate(state.fecha);
   const hora = state.hora || 'No seleccionado';
 
+  const categoryMeta = findCategory(categories, state.flujoSeleccionado);
+
   let solicitud = '';
-  if (state.flujoSeleccionado === 'nuevo_set') solicitud = 'Nuevo Set';
-  else if (state.flujoSeleccionado === 'relleno') solicitud = 'Relleno';
-  else if (state.flujoSeleccionado === 'retiro') solicitud = 'Retiro';
+  if (state.flujoSeleccionado === 'galeria') solicitud = 'Diseño de Galería';
+  else if (categoryMeta) solicitud = categoryMeta.nombre;
 
   let servicio = '';
   let extras = '';
   let reparaciones = '';
 
-  if (state.flujoSeleccionado === 'nuevo_set' || state.flujoSeleccionado === 'retiro') {
-    servicio = state.servicio ? state.servicio.nombre : 'No seleccionado';
-  } else if (state.flujoSeleccionado === 'relleno') {
+  if (state.flujoSeleccionado === 'galeria') {
+    servicio = 'Elegido de la galería (ver imagen adjunta)';
+  } else if (categoryMeta?.tipo === 'relleno') {
     const tipo = CONFIG.rellenoOpciones.tipos.find(t => t.id === state.rellenoDetalles.tipoId);
     servicio = tipo ? tipo.nombre : 'No seleccionado';
 
@@ -134,6 +148,11 @@ export function generateWhatsAppLink(state: AppState): string {
     const cambio = CONFIG.rellenoOpciones.cambioDiseno.find(c => c.id === state.rellenoDetalles.cambioDisenoId);
     if (cambio && cambio.id === 'cambio_si') {
       extras = cambio.nombre;
+    }
+  } else if (categoryMeta) {
+    servicio = state.servicio ? state.servicio.nombre : 'No seleccionado';
+    if (state.retiroPrevio) {
+      extras = `Retiro previo de uñas (+${CONFIG.moneda}${retiroPrevioPrecio})`;
     }
   }
 
@@ -176,7 +195,7 @@ export function generateWhatsAppLink(state: AppState): string {
   }
 
   lines.push(`${EMOJI.money} Precio estimado:`);
-  lines.push(`Bs.${precio}`);
+  lines.push(state.flujoSeleccionado === 'galeria' ? 'A confirmar según el diseño de la foto adjunta' : `Bs.${precio}`);
   lines.push("");
 
   lines.push(`${EMOJI.calendar} Fecha solicitada:`);
@@ -186,6 +205,12 @@ export function generateWhatsAppLink(state: AppState): string {
   lines.push(`${EMOJI.clock} Hora solicitada:`);
   lines.push(hora);
   lines.push("");
+
+  if (confirmUrl) {
+    lines.push(`${EMOJI.link} Confirma esta cita aquí (recibirás un recordatorio 2 horas antes):`);
+    lines.push(confirmUrl);
+    lines.push("");
+  }
 
   lines.push(`━━━━━━━━━━━━━━━━━━`);
   lines.push("");

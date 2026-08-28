@@ -8,8 +8,9 @@ import { useAssets, AssetInfo, DEFAULT_ASSETS } from '../context/AssetContext';
 import { CONFIG, Service } from '../config/config';
 import AssetRenderer from './AssetRenderer';
 import { formatCurrency } from '../utils/currency';
-import { 
-  Upload, 
+import { enablePushNotifications, sendTestPush } from '../utils/cloudflare';
+import {
+  Upload,
   RotateCcw, 
   Save, 
   X, 
@@ -20,6 +21,7 @@ import {
   ChevronDown,
   Sparkles,
   Eye,
+  EyeOff,
   Check,
   Plus,
   Trash2,
@@ -29,7 +31,8 @@ import {
   Music,
   AlertTriangle,
   UploadCloud,
-  Video
+  Video,
+  Bell
 } from 'lucide-react';
 
 const AVAILABLE_LUCIDE_ICONS = [
@@ -105,10 +108,26 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
     restoreOriginalSocialLinks,
     hasLocalResources,
     migrateLocalAssets,
+
+    // Categories (add/hide/delete)
+    draftCategories,
+    updateDraftCategories,
+    restoreOriginalCategories,
+
+    // Retiro Previo (pre-set removal question)
+    draftRetiroPrevio,
+    updateDraftRetiroPrevio,
+    restoreOriginalRetiroPrevio,
+    updateDraftRetiroPrevioIcon,
+
+    // Gallery
+    draftGalleryImages,
+    addDraftGalleryImage,
+    removeDraftGalleryImage,
   } = useAssets();
 
   // Navigation and notification states
-  const [activeSection, setActiveSection] = useState<'logo' | 'video' | 'categories' | 'services' | 'social'>('logo');
+  const [activeSection, setActiveSection] = useState<'logo' | 'video' | 'categories' | 'services' | 'social' | 'retiroPrevio' | 'gallery'>('logo');
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
   const [successNotification, setSuccessNotification] = useState<string | null>(null);
@@ -118,10 +137,40 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
 
   // Adding new service states
   const [isAddingNew, setIsAddingNew] = useState(false);
+
+  // Push notification (appointment reminder) state
+  const [pushStatus, setPushStatus] = useState<'idle' | 'working' | 'enabled' | 'error'>('idle');
+  const [pushError, setPushError] = useState<string | null>(null);
+
+  const handleEnableNotifications = async () => {
+    setPushStatus('working');
+    setPushError(null);
+    const result = await enablePushNotifications();
+    if (result.success) {
+      setPushStatus('enabled');
+      triggerNotification('¡Notificaciones activadas! Recibirás un aviso 2 horas antes de cada cita confirmada.');
+    } else {
+      setPushStatus('error');
+      setPushError(result.error || 'No se pudo activar.');
+    }
+  };
+
+  const handleTestNotification = async () => {
+    const ok = await sendTestPush();
+    triggerNotification(ok ? 'Notificación de prueba enviada.' : 'No se pudo enviar la prueba. ¿Ya activaste las notificaciones?');
+  };
+
+  // Adding new category states
+  const [isAddingCategory, setIsAddingCategory] = useState(false);
+  const [newCategory, setNewCategory] = useState({
+    nombre: '',
+    descripcion: '',
+    preguntaRetiroPrevio: false,
+  });
   const [newService, setNewService] = useState({
     nombre: '',
     precio: 0,
-    categoria: 'nuevo_set' as 'nuevo_set' | 'relleno' | 'retiro' | 'adicional',
+    categoria: 'nuevo_set' as string,
     descripcion: '',
     icono: '💅',
   });
@@ -131,7 +180,7 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
   const [editFormState, setEditFormState] = useState<{
     nombre: string;
     precio: number;
-    categoria: 'nuevo_set' | 'relleno' | 'retiro' | 'adicional';
+    categoria: string;
     descripcion: string;
     activo: boolean;
   } | null>(null);
@@ -140,7 +189,7 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
   const [adjustingImage, setAdjustingImage] = useState<{
     base64: string;
     key: string;
-    type: 'category' | 'service';
+    type: 'category' | 'service' | 'retiroPrevio';
     initialInfo: AssetInfo;
     label: string;
   } | null>(null);
@@ -190,6 +239,38 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
     }
   };
 
+  const handleGalleryUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    Array.from(files).forEach((file: File) => {
+      const isImg = file.type.startsWith('image/') || /\.(png|jpe?g|webp|svg|gif|avif|heic)$/i.test(file.name);
+      if (!isImg) return;
+
+      const maxImgSize = 10 * 1024 * 1024;
+      if (file.size > maxImgSize) {
+        alert(`"${file.name}" es demasiado grande (máximo 10 MB). Se omitió.`);
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        if (event.target?.result) {
+          const rawBase64 = event.target.result as string;
+          compressImage(rawBase64, 1400).then((compressedBase64) => {
+            addDraftGalleryImage(compressedBase64);
+          }).catch((err) => {
+            console.error('Failed to compress gallery image, using original', err);
+            addDraftGalleryImage(rawBase64);
+          });
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    e.target.value = '';
+  };
+
   const handleVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -235,17 +316,7 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
     if (res.success) {
       if (res.error) {
         const errorMsg = String(res.error).toLowerCase();
-        if (
-          errorMsg.includes('row-level security') ||
-          errorMsg.includes('rls') ||
-          errorMsg.includes('relation') ||
-          errorMsg.includes('does not exist') ||
-          errorMsg.includes('app_settings') ||
-          errorMsg.includes('policy') ||
-          errorMsg.includes('permission') ||
-          errorMsg.includes('security') ||
-          errorMsg.includes('violates')
-        ) {
+        if (errorMsg.includes('no está configurado') || errorMsg.includes('unauthorized')) {
           setShowRlsModal(true);
         } else {
           alert(res.error);
@@ -255,17 +326,7 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
       }
     } else {
       const errorMsg = res.error ? String(res.error).toLowerCase() : '';
-      if (
-        errorMsg.includes('row-level security') ||
-        errorMsg.includes('rls') ||
-        errorMsg.includes('relation') ||
-        errorMsg.includes('does not exist') ||
-        errorMsg.includes('app_settings') ||
-        errorMsg.includes('policy') ||
-        errorMsg.includes('permission') ||
-        errorMsg.includes('security') ||
-        errorMsg.includes('violates')
-      ) {
+      if (errorMsg.includes('no está configurado') || errorMsg.includes('unauthorized')) {
         setShowRlsModal(true);
       } else {
         alert(`Ocurrió un error al guardar los cambios: ${res.error}`);
@@ -509,6 +570,42 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
         <main className="w-full md:w-[480px] shrink-0 border-r border-neutral-800 bg-neutral-950/30 flex flex-col justify-between overflow-y-auto">
           <div className="p-6 space-y-6">
             
+            {/* Appointment Reminder Notifications */}
+            <div className="bg-gradient-to-r from-[#f37b9b]/15 to-[#f37b9b]/5 border border-[#f37b9b]/30 p-4 rounded-xl space-y-3">
+              <div className="flex items-start gap-2.5">
+                <Bell className="w-4 h-4 text-[#f37b9b] shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="text-xs font-bold text-white">Recordatorio de citas</h4>
+                  <p className="text-[11px] text-neutral-300 mt-0.5">
+                    Activa las notificaciones en este dispositivo para recibir un aviso 2 horas antes de cada cita que confirmes.
+                  </p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleEnableNotifications}
+                  disabled={pushStatus === 'working'}
+                  className="flex-1 py-2 px-3 bg-[#f37b9b] hover:bg-[#ef6b8e] disabled:opacity-60 text-white rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  {pushStatus === 'working' ? 'Activando...' : pushStatus === 'enabled' ? 'Notificaciones activadas' : 'Activar notificaciones'}
+                </button>
+                {pushStatus === 'enabled' && (
+                  <button
+                    type="button"
+                    onClick={handleTestNotification}
+                    className="px-3 py-2 bg-neutral-800 hover:bg-neutral-700 text-white rounded-lg text-xs font-bold transition-all cursor-pointer"
+                  >
+                    Probar
+                  </button>
+                )}
+              </div>
+              {pushStatus === 'error' && pushError && (
+                <p className="text-[10px] text-red-400">{pushError}</p>
+              )}
+            </div>
+
             {/* Automatic Migration Banner */}
             {hasLocalResources() && (
               <div className="bg-gradient-to-r from-amber-500/20 to-orange-500/20 border border-amber-500/40 p-4 rounded-xl space-y-3">
@@ -516,30 +613,20 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                   <div>
                     <h4 className="text-xs font-bold text-white">Recursos locales detectados</h4>
-                    <p className="text-[11px] text-neutral-300 mt-0.5">Detectamos que tienes imágenes o videos guardados de forma local. Te recomendamos migrarlos a Supabase Storage para que sean accesibles para todos los usuarios.</p>
+                    <p className="text-[11px] text-neutral-300 mt-0.5">Detectamos que tienes imágenes o videos guardados de forma local. Te recomendamos migrarlos a Cloudflare para que sean accesibles para todos los usuarios.</p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    askConfirm('¿Deseas migrar todos tus recursos locales a Supabase de forma automática?', async () => {
+                    askConfirm('¿Deseas migrar todos tus recursos locales a Cloudflare de forma automática?', async () => {
                       triggerNotification('Migrando recursos locales...');
                       const res = await migrateLocalAssets();
                       if (res.success) {
                         triggerNotification('¡Migración exitosa!');
                       } else {
                         const errorMsg = res.error ? String(res.error).toLowerCase() : '';
-                        if (
-                          errorMsg.includes('row-level security') ||
-                          errorMsg.includes('rls') ||
-                          errorMsg.includes('relation') ||
-                          errorMsg.includes('does not exist') ||
-                          errorMsg.includes('app_settings') ||
-                          errorMsg.includes('policy') ||
-                          errorMsg.includes('permission') ||
-                          errorMsg.includes('security') ||
-                          errorMsg.includes('violates')
-                        ) {
+                        if (errorMsg.includes('cloudflare') || errorMsg.includes('worker') || errorMsg.includes('unauthorized')) {
                           setShowRlsModal(true);
                         } else {
                           alert(`Error en la migración: ${res.error}`);
@@ -556,7 +643,7 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
             )}
 
             {/* Nav Tabs */}
-            <div className="grid grid-cols-5 gap-1 p-1 bg-neutral-900/80 rounded-xl border border-neutral-800/40">
+            <div className="grid grid-cols-3 sm:grid-cols-7 gap-1 p-1 bg-neutral-900/80 rounded-xl border border-neutral-800/40">
               <button
                 type="button"
                 onClick={() => { setActiveSection('logo'); setEditingItemId(null); setIsAddingNew(false); }}
@@ -611,6 +698,28 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
                 }`}
               >
                 Redes
+              </button>
+              <button
+                type="button"
+                onClick={() => { setActiveSection('retiroPrevio'); setEditingItemId(null); setIsAddingNew(false); }}
+                className={`py-2 text-[10px] font-bold rounded-lg transition-all cursor-pointer ${
+                  activeSection === 'retiroPrevio'
+                    ? 'bg-neutral-800 text-white shadow-sm'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                Retiro Previo
+              </button>
+              <button
+                type="button"
+                onClick={() => { setActiveSection('gallery'); setEditingItemId(null); setIsAddingNew(false); }}
+                className={`py-2 text-[10px] font-bold rounded-lg transition-all cursor-pointer ${
+                  activeSection === 'gallery'
+                    ? 'bg-neutral-800 text-white shadow-sm'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                Galería
               </button>
             </div>
 
@@ -735,31 +844,159 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
             {/* Categories Section */}
             {activeSection === 'categories' && (
               <div className="space-y-4 animate-fade-in">
-                <p className="text-xs text-neutral-400 px-1">Presiona "Cambiar" para configurar el ícono o imagen de cada categoría en la pantalla de bienvenida.</p>
-                
+                <div className="flex flex-col gap-3 pb-2 border-b border-neutral-800">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-neutral-200">Categorías</h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        askConfirm('¿Estás seguro de que deseas restaurar las categorías originales? Esto no elimina tus servicios, pero sí las categorías que hayas agregado o modificado.', () => {
+                          restoreOriginalCategories();
+                          triggerNotification('Categorías restauradas al original.');
+                        });
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-neutral-350 hover:text-white transition-all cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Restaurar originales
+                    </button>
+                  </div>
+                  <p className="text-xs text-neutral-400">Oculta, elimina o agrega categorías. Presiona "Cambiar" para configurar el ícono o imagen de cada una.</p>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddingCategory(!isAddingCategory);
+                      setEditingItemId(null);
+                    }}
+                    className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand-gold hover:bg-brand-gold/90 text-neutral-950 text-xs font-bold transition-all active:scale-[0.98] cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4 stroke-[3]" />
+                    {isAddingCategory ? 'Cancelar nueva categoría' : 'Agregar nueva categoría'}
+                  </button>
+                </div>
+
+                {/* Create New Category Form */}
+                {isAddingCategory && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newCategory.nombre.trim()) {
+                        alert('El nombre de la categoría es requerido.');
+                        return;
+                      }
+                      const id = 'cat_' + Date.now();
+                      updateDraftCategories([
+                        ...draftCategories,
+                        {
+                          id,
+                          nombre: newCategory.nombre.trim(),
+                          descripcion: newCategory.descripcion.trim(),
+                          badge: '',
+                          badgeIcon: 'Star',
+                          tituloDetalle: `Selecciona una opción de ${newCategory.nombre.trim()}`,
+                          tipo: 'lista',
+                          preguntaRetiroPrevio: newCategory.preguntaRetiroPrevio,
+                          activo: true,
+                        },
+                      ]);
+                      setIsAddingCategory(false);
+                      setNewCategory({ nombre: '', descripcion: '', preguntaRetiroPrevio: false });
+                      triggerNotification('Categoría creada. No olvides agregarle servicios en la pestaña "Servicios".');
+                    }}
+                    className="bg-neutral-900/80 p-5 rounded-2xl border border-brand-gold/20 space-y-4 animate-scale-in"
+                  >
+                    <h4 className="text-xs font-bold text-brand-gold uppercase tracking-wider">Nueva Categoría</h4>
+
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">Nombre</label>
+                      <input
+                        type="text"
+                        required
+                        value={newCategory.nombre}
+                        onChange={(e) => setNewCategory({ ...newCategory, nombre: e.target.value })}
+                        placeholder="Ej: Manicure Spa"
+                        className="w-full bg-neutral-950 border border-neutral-850 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-gold transition-colors"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">Descripción corta</label>
+                      <textarea
+                        value={newCategory.descripcion}
+                        onChange={(e) => setNewCategory({ ...newCategory, descripcion: e.target.value })}
+                        placeholder="Ej: Cuidado relajante de manos y cutículas."
+                        rows={2}
+                        className="w-full bg-neutral-950 border border-neutral-850 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-brand-gold transition-colors resize-none"
+                      />
+                    </div>
+
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={newCategory.preguntaRetiroPrevio}
+                        onChange={(e) => setNewCategory({ ...newCategory, preguntaRetiroPrevio: e.target.checked })}
+                        className="accent-brand-gold w-3.5 h-3.5"
+                      />
+                      <span className="text-xs text-neutral-300">Preguntar si necesita retiro previo (como en "Nuevo Set")</span>
+                    </label>
+
+                    <div className="flex gap-2 pt-2">
+                      <button
+                        type="submit"
+                        className="flex-1 py-2 rounded-xl bg-brand-gold hover:bg-brand-gold/90 text-neutral-950 font-bold text-xs shadow-lg transition-all active:scale-[0.98] cursor-pointer"
+                      >
+                        Crear categoría
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsAddingCategory(false)}
+                        className="px-4 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white font-bold text-xs border border-neutral-700 cursor-pointer transition-all"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </form>
+                )}
+
                 <div className="space-y-3">
-                  {[
-                    { key: 'nuevo_set' as const, label: 'Nuevo Set' },
-                    { key: 'relleno' as const, label: 'Relleno' },
-                    { key: 'retiro' as const, label: 'Retiro' },
-                  ].map(({ key, label }) => {
-                    const info = draftAssets.categoryIcons[key];
-                    const isEditing = editingItemId === key;
+                  {draftCategories.map((cat) => {
+                    const info = draftAssets.categoryIcons[cat.id] || { type: 'icon' as const, value: 'Sparkles' };
+                    const editKey = `cat_edit_${cat.id}`;
+                    const isEditing = editingItemId === editKey;
 
                     return (
-                      <div key={key} className="bg-neutral-900/60 p-4 rounded-xl border border-neutral-800/60 space-y-4">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
+                      <div key={cat.id} className={`p-4 rounded-xl border space-y-4 transition-all ${cat.activo ? 'bg-neutral-900/60 border-neutral-800/60' : 'bg-neutral-950/40 border-neutral-900 opacity-60'}`}>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
                             <div className="w-10 h-10 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-center relative overflow-hidden shrink-0">
                               <AssetRenderer asset={info} className="w-5 h-5 text-brand-gold" />
                             </div>
-                            <span className="text-sm font-bold text-white">{label}</span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-white truncate flex items-center gap-1.5">
+                                {cat.nombre}
+                                {!cat.activo && (
+                                  <span className="text-[8px] bg-neutral-800 text-neutral-400 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">Oculta</span>
+                                )}
+                              </p>
+                              <p className="text-[10px] text-neutral-500 truncate">{cat.descripcion}</p>
+                            </div>
                           </div>
 
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() => setEditingItemId(isEditing ? null : key)}
+                              onClick={() => {
+                                updateDraftCategories(draftCategories.map((c) => c.id === cat.id ? { ...c, activo: !c.activo } : c));
+                              }}
+                              className="p-1.5 rounded-lg bg-neutral-950 border border-neutral-850 text-neutral-400 hover:text-white transition-all cursor-pointer"
+                              title={cat.activo ? 'Ocultar categoría' : 'Mostrar categoría'}
+                            >
+                              {cat.activo ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingItemId(isEditing ? null : editKey)}
                               className="px-3 py-1.5 text-xs font-bold rounded-lg bg-neutral-800 text-neutral-200 hover:text-white hover:bg-neutral-700 transition-all cursor-pointer"
                             >
                               Cambiar
@@ -767,25 +1004,57 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
                             <button
                               type="button"
                               onClick={() => {
-                                restoreOriginal('category', key);
-                                triggerNotification(`Ícono de ${label} restaurado.`);
+                                askConfirm(`¿Eliminar la categoría "${cat.nombre}"? Los servicios que tenía quedarán en "Otros" dentro de Servicios.`, () => {
+                                  updateDraftCategories(draftCategories.filter((c) => c.id !== cat.id));
+                                  triggerNotification('Categoría eliminada del borrador.');
+                                });
                               }}
-                              className="p-1.5 text-neutral-500 hover:text-brand-gold transition-all cursor-pointer"
-                              title="Restaurar original"
+                              className="p-1.5 rounded-lg bg-neutral-950 border border-neutral-850 text-red-400 hover:text-red-300 transition-all cursor-pointer"
+                              title="Eliminar"
                             >
-                              <RotateCcw className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </div>
 
                         {isEditing && (
-                          <div className="pt-3 border-t border-neutral-800/50 space-y-3 animate-scale-in">
+                          <div className="pt-3 border-t border-neutral-800/50 space-y-4 animate-scale-in">
+                            <div className="space-y-1.5">
+                              <label className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">Nombre</label>
+                              <input
+                                type="text"
+                                value={cat.nombre}
+                                onChange={(e) => updateDraftCategories(draftCategories.map((c) => c.id === cat.id ? { ...c, nombre: e.target.value } : c))}
+                                className="w-full bg-neutral-950 border border-neutral-850 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-gold transition-colors"
+                              />
+                            </div>
+                            <div className="space-y-1.5">
+                              <label className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">Descripción corta</label>
+                              <textarea
+                                value={cat.descripcion}
+                                onChange={(e) => updateDraftCategories(draftCategories.map((c) => c.id === cat.id ? { ...c, descripcion: e.target.value } : c))}
+                                rows={2}
+                                className="w-full bg-neutral-950 border border-neutral-850 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-brand-gold transition-colors resize-none"
+                              />
+                            </div>
+                            {cat.tipo !== 'relleno' && (
+                              <label className="flex items-center gap-2 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={cat.preguntaRetiroPrevio}
+                                  onChange={(e) => updateDraftCategories(draftCategories.map((c) => c.id === cat.id ? { ...c, preguntaRetiroPrevio: e.target.checked } : c))}
+                                  className="accent-brand-gold w-3.5 h-3.5"
+                                />
+                                <span className="text-xs text-neutral-300">Preguntar si necesita retiro previo</span>
+                              </label>
+                            )}
+
                             <IconPicker
                               currentInfo={info}
-                              onSelectIcon={(iconName) => updateDraftCategoryIcon(key, { type: 'icon', value: iconName })}
+                              onSelectIcon={(iconName) => updateDraftCategoryIcon(cat.id, { type: 'icon', value: iconName })}
                               onUploadImage={(base64) => {
                                 const initialInfo = { ...info };
-                                updateDraftCategoryIcon(key, {
+                                updateDraftCategoryIcon(cat.id, {
                                   type: 'image',
                                   value: base64,
                                   scale: 1.0,
@@ -795,10 +1064,10 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
                                 });
                                 setAdjustingImage({
                                   base64,
-                                  key,
+                                  key: cat.id,
                                   type: 'category',
                                   initialInfo,
-                                  label
+                                  label: cat.nombre
                                 });
                               }}
                               handleImageUpload={handleImageUpload}
@@ -806,10 +1075,10 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
                                 if (info.type === 'image') {
                                   setAdjustingImage({
                                     base64: info.value,
-                                    key,
+                                    key: cat.id,
                                     type: 'category',
                                     initialInfo: { ...info },
-                                    label
+                                    label: cat.nombre
                                   });
                                 }
                               }}
@@ -892,13 +1161,12 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
                         <label className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">Categoría</label>
                         <select
                           value={newService.categoria}
-                          onChange={(e) => setNewService({ ...newService, categoria: e.target.value as any })}
+                          onChange={(e) => setNewService({ ...newService, categoria: e.target.value })}
                           className="w-full bg-neutral-950 border border-neutral-850 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-brand-gold transition-colors"
                         >
-                          <option value="nuevo_set">Nuevo Set</option>
-                          <option value="relleno">Relleno</option>
-                          <option value="retiro">Retiro</option>
-                          <option value="adicional">Adicional</option>
+                          {draftCategories.map((cat) => (
+                            <option key={cat.id} value={cat.id}>{cat.nombre}</option>
+                          ))}
                         </select>
                       </div>
                     </div>
@@ -953,15 +1221,16 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
 
                 {/* Categorized Service List */}
                 <div className="space-y-6">
-                  {(['nuevo_set', 'relleno', 'retiro', 'adicional'] as const).map((catKey) => {
-                    const servicesInCat = draftServices.filter(s => s.categoria === catKey);
-                    const catLabel = catKey === 'nuevo_set' 
-                      ? 'Nuevo Set' 
-                      : catKey === 'relleno' 
-                        ? 'Relleno' 
-                        : catKey === 'retiro' 
-                          ? 'Retiro' 
-                          : 'Adicional';
+                  {[
+                    ...draftCategories.map((c) => ({ key: c.id, label: c.nombre })),
+                    // Catch-all bucket for services whose category no longer exists (e.g. deleted category)
+                    { key: '__otros__', label: 'Otros' },
+                  ].map(({ key: catKey, label: catLabel }) => {
+                    const servicesInCat = catKey === '__otros__'
+                      ? draftServices.filter(s => !draftCategories.some(c => c.id === s.categoria))
+                      : draftServices.filter(s => s.categoria === catKey);
+
+                    if (catKey === '__otros__' && servicesInCat.length === 0) return null;
 
                     return (
                       <div key={catKey} className="space-y-3">
@@ -1114,13 +1383,12 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
                                           <label className="text-[9px] uppercase font-bold tracking-wider text-neutral-400">Categoría</label>
                                           <select
                                             value={editFormState.categoria}
-                                            onChange={(e) => setEditFormState({ ...editFormState, categoria: e.target.value as any })}
+                                            onChange={(e) => setEditFormState({ ...editFormState, categoria: e.target.value })}
                                             className="w-full bg-neutral-950 border border-neutral-850 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-brand-gold transition-colors"
                                           >
-                                            <option value="nuevo_set">Nuevo Set</option>
-                                            <option value="relleno">Relleno</option>
-                                            <option value="retiro">Retiro</option>
-                                            <option value="adicional">Adicional</option>
+                                            {draftCategories.map((cat) => (
+                                              <option key={cat.id} value={cat.id}>{cat.nombre}</option>
+                                            ))}
                                           </select>
                                         </div>
                                       </div>
@@ -1310,6 +1578,214 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
               </div>
             )}
 
+            {/* Retiro Previo Section */}
+            {activeSection === 'retiroPrevio' && (
+              <div className="space-y-4 animate-fade-in">
+                <div className="flex items-center justify-between pb-2 border-b border-neutral-800">
+                  <div>
+                    <h3 className="text-sm font-bold text-neutral-200">Pregunta de Retiro Previo</h3>
+                    <p className="text-[11px] text-neutral-400 mt-0.5">Se muestra al elegir "Nuevo Set", antes de escoger el diseño, para preguntar si hace falta un retiro primero.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      askConfirm('¿Estás seguro de que deseas restaurar la pregunta de retiro previo a su configuración original?', () => {
+                        restoreOriginalRetiroPrevio();
+                        triggerNotification('Configuración original restaurada en borrador.');
+                      });
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-neutral-350 hover:text-white transition-all cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Restaurar original
+                  </button>
+                </div>
+
+                <div className="space-y-4 bg-neutral-900/60 p-5 rounded-2xl border border-neutral-800/60">
+                  {/* Question text */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-white">Texto de la pregunta</label>
+                    <textarea
+                      value={draftRetiroPrevio.pregunta}
+                      onChange={(e) => updateDraftRetiroPrevio({ ...draftRetiroPrevio, pregunta: e.target.value })}
+                      rows={2}
+                      className="w-full bg-neutral-950 border border-neutral-850 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-gold transition-colors resize-none"
+                    />
+                  </div>
+
+                  {/* Option: No */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-white">Opción "uñas naturales" (sin costo)</label>
+                    <input
+                      type="text"
+                      value={draftRetiroPrevio.opcionNo}
+                      onChange={(e) => updateDraftRetiroPrevio({ ...draftRetiroPrevio, opcionNo: e.target.value })}
+                      className="w-full bg-neutral-950 border border-neutral-850 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-gold transition-colors"
+                    />
+                  </div>
+
+                  {/* Option: Sí + Price */}
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3">
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold text-white">Opción "necesito retiro"</label>
+                      <input
+                        type="text"
+                        value={draftRetiroPrevio.opcionSi}
+                        onChange={(e) => updateDraftRetiroPrevio({ ...draftRetiroPrevio, opcionSi: e.target.value })}
+                        className="w-full bg-neutral-950 border border-neutral-850 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-gold transition-colors"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold text-white">Costo extra ({CONFIG.moneda})</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={draftRetiroPrevio.precio}
+                        onChange={(e) => updateDraftRetiroPrevio({ ...draftRetiroPrevio, precio: parseFloat(e.target.value) || 0 })}
+                        className="w-full sm:w-28 bg-neutral-950 border border-neutral-850 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-gold transition-colors"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {[
+                    { key: 'no' as const, label: 'Ícono "uñas naturales"' },
+                    { key: 'si' as const, label: 'Ícono "necesito retiro"' },
+                  ].map(({ key, label }) => {
+                    const info = draftAssets.retiroPrevioIcons[key];
+                    const editKey = `rp_${key}`;
+                    const isEditing = editingItemId === editKey;
+
+                    return (
+                      <div key={key} className="bg-neutral-900/60 p-4 rounded-xl border border-neutral-800/60 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-center relative overflow-hidden shrink-0">
+                              <AssetRenderer asset={info} className="w-5 h-5 text-brand-gold" />
+                            </div>
+                            <span className="text-sm font-bold text-white">{label}</span>
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setEditingItemId(isEditing ? null : editKey)}
+                              className="px-3 py-1.5 text-xs font-bold rounded-lg bg-neutral-800 text-neutral-200 hover:text-white hover:bg-neutral-700 transition-all cursor-pointer"
+                            >
+                              Cambiar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                restoreOriginal('retiroPrevioIcon', key);
+                                triggerNotification(`Ícono restaurado.`);
+                              }}
+                              className="p-1.5 text-neutral-500 hover:text-brand-gold transition-all cursor-pointer"
+                              title="Restaurar original"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isEditing && (
+                          <div className="pt-3 border-t border-neutral-800/50 space-y-3 animate-scale-in">
+                            <IconPicker
+                              currentInfo={info}
+                              onSelectIcon={(iconName) => updateDraftRetiroPrevioIcon(key, { type: 'icon', value: iconName })}
+                              onUploadImage={(base64) => {
+                                const initialInfo = { ...info };
+                                updateDraftRetiroPrevioIcon(key, {
+                                  type: 'image',
+                                  value: base64,
+                                  scale: 1.0,
+                                  positionX: 0,
+                                  positionY: 0,
+                                  fitMode: 'cover'
+                                });
+                                setAdjustingImage({
+                                  base64,
+                                  key,
+                                  type: 'retiroPrevio',
+                                  initialInfo,
+                                  label
+                                });
+                              }}
+                              handleImageUpload={handleImageUpload}
+                              onStartAdjust={() => {
+                                if (info.type === 'image') {
+                                  setAdjustingImage({
+                                    base64: info.value,
+                                    key,
+                                    type: 'retiroPrevio',
+                                    initialInfo: { ...info },
+                                    label
+                                  });
+                                }
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Gallery Section */}
+            {activeSection === 'gallery' && (
+              <div className="space-y-4 animate-fade-in">
+                <div className="flex items-center justify-between pb-2 border-b border-neutral-800">
+                  <div>
+                    <h3 className="text-sm font-bold text-neutral-200">Galería de trabajos</h3>
+                    <p className="text-[11px] text-neutral-400 mt-0.5">Fotos de diseños ya realizados. Las clientas las ven en el botón "Galería" y pueden elegir "Quiero exactamente esta".</p>
+                  </div>
+                </div>
+
+                <label className="flex flex-col items-center justify-center gap-2 p-6 rounded-2xl border-2 border-dashed border-neutral-800 hover:border-brand-gold/50 bg-neutral-900/40 cursor-pointer transition-all">
+                  <UploadCloud className="w-6 h-6 text-neutral-500" />
+                  <span className="text-xs font-bold text-neutral-300">Subir fotos</span>
+                  <span className="text-[10px] text-neutral-500">Puedes seleccionar varias a la vez</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleGalleryUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                {draftGalleryImages.length > 0 && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {draftGalleryImages.map((img, index) => (
+                      <div key={index} className="relative aspect-square rounded-xl overflow-hidden border border-neutral-800 bg-neutral-950 group">
+                        <img src={img} alt={`Galería ${index + 1}`} className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            askConfirm('¿Eliminar esta foto de la galería?', () => {
+                              removeDraftGalleryImage(index);
+                              triggerNotification('Foto eliminada del borrador.');
+                            });
+                          }}
+                          className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/60 hover:bg-red-500 text-white flex items-center justify-center transition-all cursor-pointer opacity-0 group-hover:opacity-100"
+                          title="Eliminar"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {draftGalleryImages.length === 0 && (
+                  <p className="text-xs text-neutral-500 text-center py-4">Aún no has subido fotos a la galería.</p>
+                )}
+              </div>
+            )}
+
           </div>
 
           {/* Action Bar (Stays pinned at bottom) */}
@@ -1396,17 +1872,23 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
           imgBase64={adjustingImage.base64}
           scale={
             adjustingImage.type === 'category'
-              ? (draftAssets.categoryIcons[adjustingImage.key as 'nuevo_set' | 'relleno' | 'retiro']?.scale ?? 1.0)
+              ? (draftAssets.categoryIcons[adjustingImage.key]?.scale ?? 1.0)
+              : adjustingImage.type === 'retiroPrevio'
+              ? (draftAssets.retiroPrevioIcons[adjustingImage.key as 'no' | 'si']?.scale ?? 1.0)
               : (draftAssets.serviceIcons[adjustingImage.key]?.scale ?? 1.0)
           }
           positionX={
             adjustingImage.type === 'category'
-              ? (draftAssets.categoryIcons[adjustingImage.key as 'nuevo_set' | 'relleno' | 'retiro']?.positionX ?? 0)
+              ? (draftAssets.categoryIcons[adjustingImage.key]?.positionX ?? 0)
+              : adjustingImage.type === 'retiroPrevio'
+              ? (draftAssets.retiroPrevioIcons[adjustingImage.key as 'no' | 'si']?.positionX ?? 0)
               : (draftAssets.serviceIcons[adjustingImage.key]?.positionX ?? 0)
           }
           positionY={
             adjustingImage.type === 'category'
-              ? (draftAssets.categoryIcons[adjustingImage.key as 'nuevo_set' | 'relleno' | 'retiro']?.positionY ?? 0)
+              ? (draftAssets.categoryIcons[adjustingImage.key]?.positionY ?? 0)
+              : adjustingImage.type === 'retiroPrevio'
+              ? (draftAssets.retiroPrevioIcons[adjustingImage.key as 'no' | 'si']?.positionY ?? 0)
               : (draftAssets.serviceIcons[adjustingImage.key]?.positionY ?? 0)
           }
           onChange={(params) => {
@@ -1420,17 +1902,21 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
             };
             if (adjustingImage.type === 'category') {
               updateDraftCategoryIcon(adjustingImage.key as any, updatedInfo);
+            } else if (adjustingImage.type === 'retiroPrevio') {
+              updateDraftRetiroPrevioIcon(adjustingImage.key as 'no' | 'si', updatedInfo);
             } else {
               updateDraftServiceIcon(adjustingImage.key, updatedInfo);
             }
           }}
           onConfirm={() => {
             setAdjustingImage(null);
-            triggerNotification('Imagen encuadrada con éxito.');
+            triggerNotification('Imagen encuadrada. Ahora pulsa "Guardar cambios" abajo para publicarla.');
           }}
           onCancel={() => {
             if (adjustingImage.type === 'category') {
               updateDraftCategoryIcon(adjustingImage.key as any, adjustingImage.initialInfo);
+            } else if (adjustingImage.type === 'retiroPrevio') {
+              updateDraftRetiroPrevioIcon(adjustingImage.key as 'no' | 'si', adjustingImage.initialInfo);
             } else {
               updateDraftServiceIcon(adjustingImage.key, adjustingImage.initialInfo);
             }
@@ -1443,15 +1929,15 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
       {showRlsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fade-in text-left">
           <div className="bg-neutral-900 border border-neutral-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
-            
+
             {/* Header */}
             <div className="px-6 py-4 border-b border-neutral-800 flex items-center justify-between bg-neutral-950">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-amber-500" />
-                <h4 className="font-bold text-white text-sm">Configuración de Seguridad en Supabase</h4>
+                <h4 className="font-bold text-white text-sm">Configuración de Cloudflare requerida</h4>
               </div>
-              <button 
-                type="button" 
+              <button
+                type="button"
                 onClick={() => setShowRlsModal(false)}
                 className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-all cursor-pointer"
               >
@@ -1463,138 +1949,20 @@ export default function AdminPanel({ renderPreview }: AdminPanelProps) {
             <div className="p-6 overflow-y-auto space-y-4">
               <div className="bg-amber-500/10 border border-amber-500/30 p-4 rounded-xl">
                 <p className="text-xs text-amber-300 font-medium leading-relaxed">
-                  Para permitir la subida de logos, íconos personalizados, videos y guardar la configuración en la base de datos, debes crear la tabla <span className="text-white font-bold">app_settings</span> y configurar sus políticas de seguridad (RLS) en tu panel de Supabase.
+                  Para permitir la subida de logos, íconos personalizados, videos y guardar la configuración de forma remota, necesitas desplegar el Cloudflare Worker incluido en este proyecto (carpeta <span className="text-white font-bold">cloudflare-worker/</span>) y conectar la app a él.
                 </p>
               </div>
 
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h5 className="text-xs font-bold text-neutral-300 font-sans">Consulta SQL requerida:</h5>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const sql = `-- ====================================================
--- 1. CREAR LA TABLA app_settings SI NO EXISTE
--- ====================================================
-create table if not exists public.app_settings (
-  id text primary key,
-  data jsonb not null default '{}'::jsonb
-);
-
--- Habilitar Seguridad a Nivel de Fila (RLS)
-alter table public.app_settings enable row level security;
-
--- Políticas de acceso para app_settings (Lectura pública y escritura para anon_key)
-drop policy if exists "Permitir lectura pública de app_settings" on public.app_settings;
-create policy "Permitir lectura pública de app_settings"
-on public.app_settings for select
-to public
-using ( true );
-
-drop policy if exists "Permitir inserción pública de app_settings" on public.app_settings;
-create policy "Permitir inserción pública de app_settings"
-on public.app_settings for insert
-to public
-with check ( true );
-
-drop policy if exists "Permitir actualización pública de app_settings" on public.app_settings;
-create policy "Permitir actualización pública de app_settings"
-on public.app_settings for update
-to public
-using ( true );
-
-drop policy if exists "Permitir borrado público de app_settings" on public.app_settings;
-create policy "Permitir borrado público de app_settings"
-on public.app_settings for delete
-to public
-using ( true );
-
--- ====================================================
--- 2. POLÍTICAS PARA EL STORAGE BUCKET (wendy-nail-assets)
--- ====================================================
--- Acceso público de lectura
-drop policy if exists "Acceso público de lectura para wendy-nail-assets" on storage.objects;
-create policy "Acceso público de lectura para wendy-nail-assets"
-on storage.objects for select
-to public
-using ( bucket_id = 'wendy-nail-assets' );
-
--- Permitir inserción (subida)
-drop policy if exists "Permitir subida de archivos para wendy-nail-assets" on storage.objects;
-create policy "Permitir subida de archivos para wendy-nail-assets"
-on storage.objects for insert
-to public
-with check ( bucket_id = 'wendy-nail-assets' );
-
--- Permitir actualización
-drop policy if exists "Permitir actualización para wendy-nail-assets" on storage.objects;
-create policy "Permitir actualización para wendy-nail-assets"
-on storage.objects for update
-to public
-using ( bucket_id = 'wendy-nail-assets' );
-
--- Permitir borrado
-drop policy if exists "Permitir borrado para wendy-nail-assets" on storage.objects;
-create policy "Permitir borrado para wendy-nail-assets"
-on storage.objects for delete
-to public
-using ( bucket_id = 'wendy-nail-assets' );`;
-                      navigator.clipboard.writeText(sql);
-                      triggerNotification('¡SQL copiado al portapapeles!');
-                    }}
-                    className="text-[11px] text-brand-gold hover:underline font-bold flex items-center gap-1 cursor-pointer bg-transparent border-none font-sans"
-                  >
-                    Copiar SQL
-                  </button>
-                </div>
-
-                <div className="bg-neutral-950 p-4 rounded-xl border border-neutral-800 text-[10px] font-mono text-neutral-400 overflow-x-auto whitespace-pre leading-relaxed select-all max-h-60 overflow-y-auto">
-{`-- 1. CREAR LA TABLA app_settings SI NO EXISTE
-create table if not exists public.app_settings (
-  id text primary key,
-  data jsonb not null default '{}'::jsonb
-);
-
--- Habilitar Seguridad (RLS)
-alter table public.app_settings enable row level security;
-
--- Políticas de acceso para app_settings
-create policy "Permitir lectura pública de app_settings"
-on public.app_settings for select to public using ( true );
-
-create policy "Permitir inserción pública de app_settings"
-on public.app_settings for insert to public with check ( true );
-
-create policy "Permitir actualización pública de app_settings"
-on public.app_settings for update to public using ( true );
-
-create policy "Permitir borrado público de app_settings"
-on public.app_settings for delete to public using ( true );
-
--- 2. POLÍTICAS PARA EL STORAGE BUCKET
-create policy "Acceso público de lectura para wendy-nail-assets"
-on storage.objects for select to public using ( bucket_id = 'wendy-nail-assets' );
-
-create policy "Permitir subida de archivos para wendy-nail-assets"
-on storage.objects for insert to public with check ( bucket_id = 'wendy-nail-assets' );
-
-create policy "Permitir actualización para wendy-nail-assets"
-on storage.objects for update to public using ( bucket_id = 'wendy-nail-assets' );
-
-create policy "Permitir borrado para wendy-nail-assets"
-on storage.objects for delete to public using ( bucket_id = 'wendy-nail-assets' );`}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <h5 className="text-xs font-bold text-neutral-300 font-sans">Pasos para aplicar el cambio:</h5>
+                <h5 className="text-xs font-bold text-neutral-300 font-sans">Pasos para configurarlo:</h5>
                 <ol className="list-decimal list-inside text-xs text-neutral-400 space-y-1.5 pl-1 leading-relaxed font-sans">
-                  <li>Inicia sesión en tu panel de <span className="text-white font-medium">Supabase</span>.</li>
-                  <li>Ve a la pestaña <span className="text-white font-medium">SQL Editor</span> en la columna izquierda.</li>
-                  <li>Haz clic en <span className="text-white font-medium">New query</span> (Nueva consulta).</li>
-                  <li>Pega el código SQL de arriba en el editor.</li>
-                  <li>Haz clic en el botón verde <span className="text-brand-gold font-bold">Run</span> en la parte superior derecha.</li>
-                  <li>¡Listo! Regresa a esta app e intenta guardar los cambios de nuevo.</li>
+                  <li>En la carpeta <span className="text-white font-medium">cloudflare-worker/</span>, ejecuta <span className="text-white font-medium">npm install</span>.</li>
+                  <li>Ejecuta <span className="text-white font-medium">npx wrangler login</span> para conectar tu cuenta de Cloudflare.</li>
+                  <li>Crea el bucket con <span className="text-white font-medium">npx wrangler r2 bucket create carlita-nails-assets</span>.</li>
+                  <li>Define una clave secreta con <span className="text-white font-medium">npx wrangler secret put UPLOAD_KEY</span> (elige cualquier contraseña larga).</li>
+                  <li>Publica el Worker con <span className="text-white font-medium">npx wrangler deploy</span> y copia la URL que te entrega.</li>
+                  <li>En el archivo <span className="text-white font-medium">.env</span> de la app, define <span className="text-white font-medium">VITE_CF_WORKER_URL</span> con esa URL y <span className="text-white font-medium">VITE_CF_UPLOAD_KEY</span> con la misma clave secreta del paso anterior.</li>
+                  <li>Reinicia la app. ¡Listo! Intenta guardar los cambios de nuevo.</li>
                 </ol>
               </div>
             </div>
