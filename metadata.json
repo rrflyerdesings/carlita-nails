@@ -1,6 +1,6 @@
 {
-  "name": "Wendy Nail Studio",
-  "description": "Asistente inteligente de cotizaciones y citas para Wendy Nail Studio por WhatsApp.",
+  "name": "Carlita Nails",
+  "description": "Asistente inteligente de cotizaciones y citas para Carlita Nails por WhatsApp.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

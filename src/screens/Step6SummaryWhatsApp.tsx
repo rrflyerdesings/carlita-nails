@@ -29,17 +29,24 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
   // Premium interaction states for WhatsApp button
   const [ripples, setRipples] = useState<{ id: number; x: number; y: number }[]>([]);
   const [isTapped, setIsTapped] = useState(false);
+  const [showWarningModal, setShowWarningModal] = useState(false);
+  const [isSending, setIsSending] = useState(false);
 
-  const handleWhatsAppClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+  const handleWhatsAppButtonClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
 
-    // Calculate high-fidelity ripple coordinates
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-
     const rippleId = Date.now();
     setRipples((prev) => [...prev, { id: rippleId, x, y }]);
+
+    setShowWarningModal(true);
+  };
+
+  const handleConfirmSend = async () => {
+    if (isSending) return;
+    setIsSending(true);
     setIsTapped(true);
 
     // Save the booking so it can be confirmed and get a 2-hour-before reminder,
@@ -63,11 +70,10 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
 
     const whatsappUrl = generateWhatsAppLink(state, getRetiroPrevio().precio, categories, confirmUrl);
 
-    // Open WhatsApp link immediately after the custom animation completes
-    setTimeout(() => {
-      window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
-      setIsTapped(false);
-    }, 350);
+    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+    setIsTapped(false);
+    setIsSending(false);
+    setShowWarningModal(false);
   };
 
   // Staggered entrance variants
@@ -252,6 +258,7 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
             </p>
           </div>
         )}
+
       </motion.div>
 
       {/* Large green WhatsApp Button */}
@@ -264,7 +271,7 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
             href="#"
             target="_blank"
             rel="noopener noreferrer"
-            onClick={handleWhatsAppClick}
+            onClick={handleWhatsAppButtonClick}
             id="btn-whatsapp-submit"
             animate={{
               boxShadow: [
@@ -329,6 +336,46 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
           </motion.a>
         </div>
       </motion.div>
+
+      {/* Pre-send confirmation popup */}
+      <AnimatePresence>
+        {showWarningModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-center justify-center p-5"
+            onClick={() => !isSending && setShowWarningModal(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-xs bg-brand-bg rounded-[24px] shadow-premium-lg p-5 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="shrink-0 w-9 h-9 rounded-full bg-amber-500/15 text-amber-600 flex items-center justify-center">
+                  <AlertCircle className="w-4.5 h-4.5" strokeWidth={2.2} />
+                </div>
+                <p className="text-[13px] leading-relaxed font-sans text-brand-dark pt-1">
+                  WhatsApp abrirá el mensaje ya escrito, pero el cuadro de texto se puede editar. <strong>Revisa que no se haya modificado nada antes de presionar enviar.</strong>
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleConfirmSend}
+                disabled={isSending}
+                className="w-full min-h-[50px] rounded-2xl bg-[#f37b9b] hover:bg-[#ef6b8e] disabled:opacity-70 text-white font-display font-bold text-sm tracking-wide shadow-[0_10px_24px_-5px_rgba(243,123,155,0.5)] flex items-center justify-center gap-2 cursor-pointer transition-colors active:scale-[0.97]"
+              >
+                {isSending ? 'Abriendo WhatsApp...' : 'Ok, entendido'}
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 }
