@@ -5,10 +5,11 @@
 
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { CheckCircle2, Calendar, Clock, User, Phone, Sparkles, AlertCircle, Loader2 } from 'lucide-react';
+import { CheckCircle2, Calendar, Clock, User, Phone, Sparkles, AlertCircle, Loader2, Send } from 'lucide-react';
 import { fetchBooking, confirmBooking } from '../utils/cloudflare';
 import { formatSpanishDate } from '../utils/whatsapp';
 import { formatCurrency } from '../utils/currency';
+import { CONFIG } from '../config/config';
 import Logo from '../components/Logo';
 
 interface BookingData {
@@ -28,6 +29,34 @@ function getBookingIdFromHash(): string | null {
   if (queryIndex === -1) return null;
   const params = new URLSearchParams(hash.slice(queryIndex + 1));
   return params.get('id');
+}
+
+function getClientWhatsAppNumber(booking: BookingData): string | null {
+  // The client's phone is saved with its own country code already included
+  // (e.g. "+591 78548482" or "+1 8095551234"), chosen via the flag picker at booking time.
+  const digits = (booking.telefono || '').replace(/\D/g, '');
+  if (digits.length < 10) return null; // too short to be a real phone number with country code
+  return digits;
+}
+
+function buildClientWhatsAppLink(booking: BookingData): string {
+  const phoneWithCountryCode = getClientWhatsAppNumber(booking) || '';
+
+  const lines = [
+    `¡Hola ${booking.nombre}! ✨`,
+    `Tu cita con ${CONFIG.nombreNegocio} ha sido *confirmada*.`,
+    '',
+    `💅 Servicio: ${booking.servicio}`,
+    `📅 Fecha: ${formatSpanishDate(booking.fecha)}`,
+    `🕐 Hora: ${booking.hora}`,
+  ];
+  if (booking.precio !== null) {
+    lines.push(`💰 Precio: ${formatCurrency(booking.precio)}`);
+  }
+  lines.push('', '¡Gracias por reservar!');
+
+  const message = encodeURIComponent(lines.join('\n'));
+  return `https://wa.me/${phoneWithCountryCode}?text=${message}`;
 }
 
 export default function ConfirmBooking() {
@@ -124,6 +153,17 @@ export default function ConfirmBooking() {
                 <CheckCircle2 className="w-9 h-9 text-emerald-500" />
                 <p className="text-sm font-display font-bold text-brand-dark">¡Cita confirmada!</p>
                 <p className="text-[11px] text-brand-dark/60 font-sans">Recibirás una notificación 2 horas antes de la cita.</p>
+                {getClientWhatsAppNumber(booking) && (
+                  <a
+                    href={buildClientWhatsAppLink(booking)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-3 w-full min-h-[52px] rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-display font-bold text-sm tracking-wide shadow-[0_10px_24px_-5px_rgba(16,185,129,0.4)] flex items-center justify-center gap-2 cursor-pointer transition-colors active:scale-[0.97]"
+                  >
+                    <Send className="w-4.5 h-4.5" />
+                    Avisar a la clienta por WhatsApp
+                  </a>
+                )}
               </motion.div>
             ) : (
               <button

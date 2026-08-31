@@ -5,7 +5,7 @@
 
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Gem, ArrowRight, Instagram, Images } from 'lucide-react';
+import { Gem, ArrowRight, Instagram, Images, Star } from 'lucide-react';
 import Logo from '../components/Logo';
 import { CONFIG } from '../config/config';
 import { useAssets } from '../context/AssetContext';
@@ -13,6 +13,7 @@ import { useAssets } from '../context/AssetContext';
 interface WelcomeProps {
   onStart: () => void;
   onOpenGallery: () => void;
+  onOpenReviews: () => void;
 }
 
 // Official minimalist TikTok SVG styled matching Lucide's strokes
@@ -125,7 +126,7 @@ function SocialButton({ icon, label, url, onAction, ariaLabel }: SocialButtonPro
   );
 }
 
-export default function Welcome({ onStart, onOpenGallery }: WelcomeProps) {
+export default function Welcome({ onStart, onOpenGallery, onOpenReviews }: WelcomeProps) {
   const { getSocialLinks } = useAssets();
   const socialLinks = getSocialLinks();
   const [isShining, setIsShining] = React.useState(false);
@@ -348,7 +349,7 @@ export default function Welcome({ onStart, onOpenGallery }: WelcomeProps) {
             variants={itemVariants}
             className="font-sans text-[13px] sm:text-[13.5px] text-brand-dark/75 leading-relaxed max-w-[285px] sm:max-w-[315px] mx-auto filter drop-shadow-[0_1px_0.5px_rgba(255,255,255,0.2)]"
           >
-            Cotiza tu servicio, conoce el precio estimado y solicita tu cita en menos de un minuto.
+            Cotiza tu servicio a domicilio, conoce el precio estimado y solicita tu cita en menos de un minuto.
           </motion.p>
         </div>
 
@@ -401,27 +402,41 @@ export default function Welcome({ onStart, onOpenGallery }: WelcomeProps) {
             </button>
           </div>
 
-          {/* Compact Gallery, TikTok and Instagram buttons */}
-          <div className="flex gap-2 w-full items-center justify-between">
-            <SocialButton
-              icon={<Images className="w-3.5 h-3.5" />}
-              label="Galería"
-              onAction={onOpenGallery}
-              ariaLabel="Abrir galería de diseños de Carlita Nails"
-            />
-            <SocialButton
-              icon={<Tiktok className="w-3.5 h-3.5" />}
-              label="TikTok"
-              url={socialLinks?.tiktok || ""}
-              ariaLabel="Abrir TikTok de Carlita Nails"
-            />
-            <SocialButton
-              icon={<Instagram className="w-3.5 h-3.5" />}
-              label="Instagram"
-              url={socialLinks?.instagram || ""}
-              ariaLabel="Abrir Instagram de Carlita Nails"
-            />
-          </div>
+          {/* Compact Gallery, Reseñas, TikTok and Instagram buttons */}
+          {(!socialLinks?.hideGallery || !socialLinks?.hideSocial) && (
+            <div className="flex gap-2 w-full items-center justify-between">
+              {!socialLinks?.hideGallery && (
+                <SocialButton
+                  icon={<Images className="w-3.5 h-3.5" />}
+                  label="Galería"
+                  onAction={onOpenGallery}
+                  ariaLabel="Abrir galería de diseños de Carlita Nails"
+                />
+              )}
+              <SocialButton
+                icon={<Star className="w-3.5 h-3.5" />}
+                label="Reseñas"
+                onAction={onOpenReviews}
+                ariaLabel="Ver reseñas de Carlita Nails"
+              />
+              {!socialLinks?.hideSocial && (
+                <>
+                  <SocialButton
+                    icon={<Tiktok className="w-3.5 h-3.5" />}
+                    label="TikTok"
+                    url={socialLinks?.tiktok || ""}
+                    ariaLabel="Abrir TikTok de Carlita Nails"
+                  />
+                  <SocialButton
+                    icon={<Instagram className="w-3.5 h-3.5" />}
+                    label="Instagram"
+                    url={socialLinks?.instagram || ""}
+                    ariaLabel="Abrir Instagram de Carlita Nails"
+                  />
+                </>
+              )}
+            </div>
+          )}
         </motion.div>
       </motion.div>
     </div>

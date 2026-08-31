@@ -345,6 +345,7 @@ export async function saveConfigToCloudflare(configObj: any): Promise<void> {
     retiroPrevio: configObj.retiroPrevio,
     galleryImages: configObj.galleryImages,
     categories: configObj.categories,
+    blockedDates: configObj.blockedDates,
     updated_at: new Date().toISOString(),
   };
 
@@ -384,6 +385,7 @@ export async function loadConfigFromCloudflare(): Promise<any | null> {
           retiroPrevio: data.retiroPrevio,
           galleryImages: data.galleryImages,
           categories: data.categories,
+          blockedDates: data.blockedDates,
         };
       }
     }
@@ -435,20 +437,22 @@ export interface BookingPayload {
  * and (once confirmed) automatically get a reminder push ~2 hours before.
  * Returns the booking id, or null if Cloudflare isn't configured / the request failed.
  */
-export async function createBooking(payload: BookingPayload): Promise<string | null> {
-  if (!WORKER_URL) return null;
+export async function createBooking(payload: BookingPayload): Promise<{ id: string | null; error?: string; message?: string }> {
+  if (!WORKER_URL) return { id: null };
   try {
     const res = await fetch(`${WORKER_URL}/bookings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) return null;
     const data = await res.json();
-    return data?.id || null;
+    if (!res.ok) {
+      return { id: null, error: data?.error, message: data?.message };
+    }
+    return { id: data?.id || null };
   } catch (e) {
     console.warn('createBooking failed:', e);
-    return null;
+    return { id: null };
   }
 }
 
@@ -461,6 +465,158 @@ export async function fetchBooking(id: string): Promise<any | null> {
   } catch (e) {
     console.warn('fetchBooking failed:', e);
     return null;
+  }
+}
+
+export interface Booking {
+  id: string;
+  nombre: string;
+  telefono: string;
+  servicio: string;
+  precio: number | null;
+  fecha: string;
+  hora: string;
+  confirmed: boolean;
+  reminderSent: boolean;
+  createdAt: string;
+}
+
+/**
+ * Lists every saved booking (for the owner's agenda view). Requires the upload key.
+ */
+export async function listBookings(): Promise<Booking[]> {
+  if (!WORKER_URL) return [];
+  try {
+    const res = await fetch(`${WORKER_URL}/bookings/list`, {
+      headers: { 'X-Upload-Key': UPLOAD_KEY },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.bookings) ? data.bookings : [];
+  } catch (e) {
+    console.warn('listBookings failed:', e);
+    return [];
+  }
+}
+
+/**
+ * Returns the list of hour slots already booked on a given date (e.g. ["10:00 AM", "3:00 PM"]).
+ * Public and privacy-safe: reveals only occupied time slots, no client details.
+ */
+export async function getTakenHours(fecha: string): Promise<string[]> {
+  if (!WORKER_URL || !fecha) return [];
+  try {
+    const res = await fetch(`${WORKER_URL}/bookings/taken?fecha=${encodeURIComponent(fecha)}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.horas) ? data.horas : [];
+  } catch (e) {
+    console.warn('getTakenHours failed:', e);
+    return [];
+  }
+}
+
+export interface ReviewPayload {
+  nombre: string;
+  estrellas: number;
+  mensaje: string;
+  imagen?: string;
+}
+
+/**
+ * Saves a client's star rating + written review.
+ */
+export async function submitReview(payload: ReviewPayload): Promise<string | null> {
+  if (!WORKER_URL) return null;
+  try {
+    const res = await fetch(`${WORKER_URL}/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.id || null;
+  } catch (e) {
+    console.warn('submitReview failed:', e);
+    return null;
+  }
+}
+
+export interface Review {
+  id: string;
+  nombre: string;
+  estrellas: number;
+  mensaje: string;
+  imagen?: string;
+  createdAt: string;
+}
+
+/**
+ * Fetches every saved review for the public, read-only "Reseñas" view on the Welcome screen.
+ */
+export async function getPublicReviews(): Promise<Review[]> {
+  if (!WORKER_URL) return [];
+  try {
+    const res = await fetch(`${WORKER_URL}/reviews/public`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.reviews) ? data.reviews : [];
+  } catch (e) {
+    console.warn('getPublicReviews failed:', e);
+    return [];
+  }
+}
+
+/**
+ * Lists every saved review (for the owner's moderation view in the Panel). Requires the upload key.
+ */
+export async function listReviews(): Promise<Review[]> {
+  if (!WORKER_URL) return [];
+  try {
+    const res = await fetch(`${WORKER_URL}/reviews/list`, {
+      headers: { 'X-Upload-Key': UPLOAD_KEY },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.reviews) ? data.reviews : [];
+  } catch (e) {
+    console.warn('listReviews failed:', e);
+    return [];
+  }
+}
+
+/**
+ * Permanently deletes a review (used by the owner to remove inappropriate content).
+ */
+export async function deleteReview(id: string): Promise<boolean> {
+  if (!WORKER_URL) return false;
+  try {
+    const res = await fetch(`${WORKER_URL}/file/${encodeURIComponent(`reviews/${id}.json`)}`, {
+      method: 'DELETE',
+      headers: { 'X-Upload-Key': UPLOAD_KEY },
+    });
+    return res.ok;
+  } catch (e) {
+    console.warn('deleteReview failed:', e);
+    return false;
+  }
+}
+
+/**
+ * Cancels (permanently deletes) a booking, freeing up its date/time slot for other clients.
+ */
+export async function cancelBooking(id: string): Promise<boolean> {
+  if (!WORKER_URL) return false;
+  try {
+    const res = await fetch(`${WORKER_URL}/file/${encodeURIComponent(`bookings/${id}.json`)}`, {
+      method: 'DELETE',
+      headers: { 'X-Upload-Key': UPLOAD_KEY },
+    });
+    return res.ok;
+  } catch (e) {
+    console.warn('cancelBooking failed:', e);
+    return false;
   }
 }
 

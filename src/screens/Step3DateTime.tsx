@@ -3,12 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import Calendar from '../components/Calendar';
 import { CONFIG } from '../config/config';
-import { ArrowLeft, ArrowRight, Clock, Check, CalendarDays } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Clock, Check, CalendarDays, Loader2 } from 'lucide-react';
 import { formatSpanishDate } from '../utils/whatsapp';
+import { getTakenHours } from '../utils/cloudflare';
+import { useAssets } from '../context/AssetContext';
+import { getBoliviaNow, getBoliviaTodayStr, parseHourLabelToMinutes } from '../utils/time';
 
 interface Step3DateTimeProps {
   selectedDate: string | null;
@@ -27,7 +30,39 @@ export default function Step3DateTime({
   nextStep,
   prevStep,
 }: Step3DateTimeProps) {
-  const allowNext = !!selectedDate && !!selectedTime;
+  const { getBlockedDates } = useAssets();
+  const blockedDates = getBlockedDates();
+  const allowNext = !!selectedDate && !!selectedTime && !blockedDates.includes(selectedDate);
+
+  useEffect(() => {
+    if (selectedDate && blockedDates.includes(selectedDate)) {
+      onSelectDate('');
+      onSelectTime('');
+    }
+  }, [selectedDate, blockedDates.join(',')]);
+  const [takenHours, setTakenHours] = useState<string[]>([]);
+  const [loadingTaken, setLoadingTaken] = useState(false);
+
+  useEffect(() => {
+    if (!selectedDate) {
+      setTakenHours([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingTaken(true);
+    getTakenHours(selectedDate).then((horas) => {
+      if (!cancelled) {
+        setTakenHours(horas);
+        // If the previously selected time just became unavailable, clear it.
+        if (selectedTime && horas.includes(selectedTime)) {
+          onSelectTime('');
+        }
+      }
+    }).finally(() => {
+      if (!cancelled) setLoadingTaken(false);
+    });
+    return () => { cancelled = true; };
+  }, [selectedDate]);
 
   // Staggered entrance variants
   const containerVariants = {
@@ -84,7 +119,7 @@ export default function Step3DateTime({
         <h3 className="font-display font-bold text-sm text-brand-dark tracking-tight flex items-center gap-1.5 pl-1">
           <CalendarDays className="w-4 h-4 text-[#f37b9b]" /> Selecciona un día *
         </h3>
-        <Calendar selectedDate={selectedDate} onSelectDate={onSelectDate} />
+        <Calendar selectedDate={selectedDate} onSelectDate={onSelectDate} blockedDates={blockedDates} />
       </motion.div>
 
       {/* Time Picker Section */}
@@ -107,19 +142,40 @@ export default function Step3DateTime({
           )}
         </AnimatePresence>
 
+        {loadingTaken && (
+          <p className="flex items-center gap-1.5 text-[11px] text-brand-dark/50 font-sans pl-1">
+            <Loader2 className="w-3 h-3 animate-spin" /> Revisando disponibilidad...
+          </p>
+        )}
+
         {/* Hours grid with responsive items */}
         <div className="grid grid-cols-3 sm:grid-cols-4 gap-2" id="hours-slots-grid">
-          {CONFIG.horarios.map((hour) => {
+          {CONFIG.horarios.filter((hour) => {
+            // Hide hours that have already passed today (Bolivia time).
+            if (selectedDate !== getBoliviaTodayStr()) return true;
+            const boliviaNow = getBoliviaNow();
+            const nowMinutes = boliviaNow.getHours() * 60 + boliviaNow.getMinutes();
+            return parseHourLabelToMinutes(hour) >= nowMinutes;
+          }).map((hour) => {
             const isSelected = selectedTime === hour;
+            const isTaken = takenHours.includes(hour);
             return (
               <motion.button
                 type="button"
                 key={hour}
-                onClick={() => onSelectTime(hour)}
+                disabled={isTaken}
+                onClick={() => {
+                  if (isTaken) return;
+                  onSelectTime(hour);
+                }}
                 id={`time-chip-${hour.replace(/[:\s]/g, '-')}`}
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.95 }}
-                className={`relative py-3 rounded-xl border text-[11px] sm:text-xs font-display font-bold tracking-wide transition-all duration-300 cursor-pointer outline-none flex items-center justify-center gap-1 shadow-premium ${
+                whileHover={!isTaken ? { scale: 1.02 } : {}}
+                whileTap={!isTaken ? { scale: 0.95 } : {}}
+                className={`relative py-3 rounded-xl border text-[11px] sm:text-xs font-display font-bold tracking-wide transition-all duration-300 outline-none flex flex-col items-center justify-center gap-0.5 shadow-premium ${
+                  isTaken
+                    ? 'border-brand-dark/10 bg-brand-dark/5 text-brand-dark/30 cursor-not-allowed opacity-60 line-through'
+                    : 'cursor-pointer'
+                } ${
                   isSelected
                     ? 'bg-[#f37b9b] border-[#f37b9b] text-white shadow-[0_4px_12px_rgba(220,151,143,0.4)] scale-[1.02]'
                     : 'border-white/20 bg-white/45 text-brand-dark hover:border-[#f37b9b]/20 hover:bg-white/80'

@@ -53,7 +53,7 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
     // then include that confirmation link in the WhatsApp message.
     let confirmUrl: string | undefined;
     try {
-      const bookingId = await createBooking({
+      const result = await createBooking({
         nombre: state.nombre,
         telefono: state.telefono,
         servicio: serviceText,
@@ -61,8 +61,15 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
         fecha: state.fecha || '',
         hora: state.hora || '',
       });
-      if (bookingId) {
-        confirmUrl = `${window.location.origin}${window.location.pathname}#confirmar?id=${bookingId}`;
+      if (result.error === 'day_blocked') {
+        alert(result.message || 'Ese día no se trabaja. Por favor elige otra fecha.');
+        setIsTapped(false);
+        setIsSending(false);
+        setShowWarningModal(false);
+        return;
+      }
+      if (result.id) {
+        confirmUrl = `${window.location.origin}${window.location.pathname}#confirmar?id=${result.id}`;
       }
     } catch (err) {
       console.warn('Could not save booking, continuing without a confirmation link:', err);
@@ -330,7 +337,7 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
                 Reservar por WhatsApp
               </span>
               <span className="text-[10.5px] sm:text-[11px] font-sans font-semibold text-white/90 tracking-normal mt-1.5 leading-none">
-                Tu cotización se enviará automáticamente.
+                Se abrirá WhatsApp con tu mensaje listo.
               </span>
             </div>
           </motion.a>
@@ -360,7 +367,7 @@ export default function Step6SummaryWhatsApp({ state, prevStep }: Step6SummaryWh
                   <AlertCircle className="w-4.5 h-4.5" strokeWidth={2.2} />
                 </div>
                 <p className="text-[13px] leading-relaxed font-sans text-brand-dark pt-1">
-                  WhatsApp abrirá el mensaje ya escrito, pero el cuadro de texto se puede editar. <strong>Revisa que no se haya modificado nada antes de presionar enviar.</strong>
+                  WhatsApp abrirá el mensaje ya escrito, pero <strong>todavía no se ha enviado</strong>. Revisa que no se haya modificado nada y luego <strong>presiona el botón de enviar (➤) dentro de WhatsApp</strong>. Si no lo envías, tu cita no le llegará a Carlita.
                 </p>
               </div>
 

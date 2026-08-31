@@ -1,14 +1,14 @@
-// Service worker for appointment reminder push notifications.
+// Service worker for appointment push notifications.
 // The push messages sent by the Cloudflare Worker carry no payload (to avoid
-// needing payload encryption), so we just show a fixed, friendly notification.
-
+// needing payload encryption), so a single generic notification covers both
+// triggers: a brand-new booking just came in, or an existing one starts in ~2 hours.
 self.addEventListener('push', (event) => {
   const title = 'Carlita Nails';
   const options = {
-    body: 'Tienes una cita en aproximadamente 2 horas. ¡No lo olvides!',
+    body: 'Tienes actividad nueva en tu Agenda. Toca para revisar el Panel.',
     icon: '/favicon.ico',
     badge: '/favicon.ico',
-    tag: 'appointment-reminder',
+    tag: 'carlita-nails-notification',
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
@@ -20,7 +20,7 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of clientList) {
         if ('focus' in client) return client.focus();
       }
-      if (self.clients.openWindow) return self.clients.openWindow('/#admin');
+      if (self.clients.openWindow) return self.clients.openWindow('/#panel');
     })
   );
 });

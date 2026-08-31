@@ -63,6 +63,13 @@ export const DEFAULT_ASSETS: AssetConfig = {
   introVideo: defaultIntroVideo,
 };
 
+export interface SocialLinksConfig {
+  tiktok: string;
+  instagram: string;
+  hideSocial?: boolean; // hides the TikTok/Instagram buttons on the Welcome screen
+  hideGallery?: boolean; // hides the "Galería" button on the Welcome screen
+}
+
 export interface RetiroPrevioConfig {
   precio: number;
   pregunta: string;
@@ -76,6 +83,8 @@ const LOCAL_STORAGE_KEY_SOCIAL = 'wendyNailSocialLinks';
 const LOCAL_STORAGE_KEY_RETIRO_PREVIO = 'wendyNailRetiroPrevio';
 const LOCAL_STORAGE_KEY_GALLERY = 'wendyNailGallery';
 const LOCAL_STORAGE_KEY_CATEGORIES = 'wendyNailCategories';
+const LOCAL_STORAGE_KEY_BLOCKED_DATES = 'wendyNailBlockedDates';
+const LOCAL_STORAGE_KEY_PANEL_PIN = 'wendyNailPanelPin';
 
 interface AssetContextType {
   savedAssets: AssetConfig;
@@ -84,8 +93,12 @@ interface AssetContextType {
   draftServices: Service[];
   savedCategories: Category[];
   draftCategories: Category[];
-  savedSocialLinks: { tiktok: string; instagram: string };
-  draftSocialLinks: { tiktok: string; instagram: string };
+  savedBlockedDates: string[];
+  draftBlockedDates: string[];
+  savedPanelPin: string;
+  draftPanelPin: string;
+  savedSocialLinks: SocialLinksConfig;
+  draftSocialLinks: SocialLinksConfig;
   savedRetiroPrevio: RetiroPrevioConfig;
   draftRetiroPrevio: RetiroPrevioConfig;
   isPreviewMode: boolean;
@@ -97,7 +110,7 @@ interface AssetContextType {
   updateDraftRetiroPrevioIcon: (key: 'no' | 'si', info: AssetInfo) => void;
   updateDraftIntroVideo: (video: string) => void;
   restoreOriginal: (type: 'logo' | 'category' | 'service' | 'video' | 'retiroPrevioIcon', id?: string) => void;
-  saveChanges: () => Promise<{ success: boolean; error?: string }>;
+  saveChanges: (overrides?: { blockedDates?: string[]; panelPin?: string }) => Promise<{ success: boolean; error?: string }>;
   cancelChanges: () => void;
   getLogo: () => string;
   getCategoryIcon: (category: string) => AssetInfo;
@@ -107,9 +120,9 @@ interface AssetContextType {
   
   // New service and social actions
   getServices: () => Service[];
-  getSocialLinks: () => { tiktok: string; instagram: string };
+  getSocialLinks: () => SocialLinksConfig;
   updateDraftServices: (services: Service[]) => void;
-  updateDraftSocialLinks: (links: { tiktok: string; instagram: string }) => void;
+  updateDraftSocialLinks: (links: SocialLinksConfig) => void;
   restoreOriginalServices: () => void;
   restoreOriginalSocialLinks: () => void;
 
@@ -117,6 +130,14 @@ interface AssetContextType {
   getCategories: () => Category[];
   updateDraftCategories: (categories: Category[]) => void;
   restoreOriginalCategories: () => void;
+
+  // Blocked dates (days the owner marks as not available for booking)
+  getBlockedDates: () => string[];
+  updateDraftBlockedDates: (dates: string[]) => void;
+
+  // PIN protecting /#admin and /#panel — the owner can change it from the panel itself
+  getPanelPin: () => string;
+  updateDraftPanelPin: (pin: string) => void;
 
   // Retiro Previo (pre-set removal question) actions
   getRetiroPrevio: () => RetiroPrevioConfig;
@@ -147,11 +168,20 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
   const [savedCategories, setSavedCategories] = useState<Category[]>(CONFIG.categorias);
   const [draftCategories, setDraftCategories] = useState<Category[]>(CONFIG.categorias);
 
-  const [savedSocialLinks, setSavedSocialLinks] = useState<{ tiktok: string; instagram: string }>({
+  const [savedBlockedDates, setSavedBlockedDates] = useState<string[]>([]);
+  const [draftBlockedDates, setDraftBlockedDates] = useState<string[]>([]);
+
+  // Falls back to the .env placeholder until the owner sets/changes one from the panel,
+  // so a brand-new deploy is still protected on day one.
+  const envDefaultPin = (import.meta as any).env.VITE_PANEL_PIN || '';
+  const [savedPanelPin, setSavedPanelPin] = useState<string>(envDefaultPin);
+  const [draftPanelPin, setDraftPanelPin] = useState<string>(envDefaultPin);
+
+  const [savedSocialLinks, setSavedSocialLinks] = useState<SocialLinksConfig>({
     tiktok: CONFIG.socialLinks?.tiktok || '',
     instagram: CONFIG.socialLinks?.instagram || ''
   });
-  const [draftSocialLinks, setDraftSocialLinks] = useState<{ tiktok: string; instagram: string }>({
+  const [draftSocialLinks, setDraftSocialLinks] = useState<SocialLinksConfig>({
     tiktok: CONFIG.socialLinks?.tiktok || '',
     instagram: CONFIG.socialLinks?.instagram || ''
   });
@@ -170,7 +200,7 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     // 1. Initial Synchronous Local Load to prevent empty state or image loss
     let localAssets: AssetConfig | null = null;
     let localServices: Service[] | null = null;
-    let localSocial: { tiktok: string; instagram: string } | null = null;
+    let localSocial: SocialLinksConfig | null = null;
     let localRetiroPrevio: RetiroPrevioConfig | null = null;
 
     try {
@@ -221,6 +251,7 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     }
 
     let localCategories: Category[] | null = null;
+    let localBlockedDates: string[] | null = null;
     try {
       const storedCategories = localStorage.getItem(LOCAL_STORAGE_KEY_CATEGORIES);
       if (storedCategories) {
@@ -236,6 +267,32 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
+      const storedBlockedDates = localStorage.getItem(LOCAL_STORAGE_KEY_BLOCKED_DATES);
+      if (storedBlockedDates) {
+        const parsedBlockedDates = JSON.parse(storedBlockedDates);
+        if (Array.isArray(parsedBlockedDates)) {
+          localBlockedDates = parsedBlockedDates;
+          setSavedBlockedDates(parsedBlockedDates);
+          setDraftBlockedDates(parsedBlockedDates);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to load initial wendyNailBlockedDates from localStorage', e);
+    }
+
+    let localPanelPin: string | null = null;
+    try {
+      const storedPanelPin = localStorage.getItem(LOCAL_STORAGE_KEY_PANEL_PIN);
+      if (storedPanelPin) {
+        localPanelPin = storedPanelPin;
+        setSavedPanelPin(storedPanelPin);
+        setDraftPanelPin(storedPanelPin);
+      }
+    } catch (e) {
+      console.error('Failed to load initial wendyNailPanelPin from localStorage', e);
+    }
+
+    try {
       const storedSocial = localStorage.getItem(LOCAL_STORAGE_KEY_SOCIAL) ||
                            localStorage.getItem('wendy_social') ||
                            localStorage.getItem('wendySocialLinks');
@@ -244,7 +301,9 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         if (parsedSocial && typeof parsedSocial === 'object') {
           localSocial = {
             tiktok: parsedSocial.tiktok || '',
-            instagram: parsedSocial.instagram || ''
+            instagram: parsedSocial.instagram || '',
+            hideSocial: !!parsedSocial.hideSocial,
+            hideGallery: !!parsedSocial.hideGallery,
           };
           setSavedSocialLinks(localSocial);
           setDraftSocialLinks(localSocial);
@@ -294,7 +353,7 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         const remote = await loadConfigFromCloudflare();
         if (remote) {
           console.log('Successfully loaded config from Cloudflare:', remote);
-          const { assets: remoteAssets, services: remoteServices, socialLinks: remoteSocial, retiroPrevio: remoteRetiroPrevio, galleryImages: remoteGallery, categories: remoteCategories } = remote;
+          const { assets: remoteAssets, services: remoteServices, socialLinks: remoteSocial, retiroPrevio: remoteRetiroPrevio, galleryImages: remoteGallery, categories: remoteCategories, blockedDates: remoteBlockedDates, panelPin: remotePanelPin } = remote;
 
           // Helper to check if a value is a custom image (url, base64, custom-image)
           const isCustomImage = (val: any): boolean => {
@@ -523,11 +582,37 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
             setDraftCategories(localCategories);
           }
 
+          // Merged Blocked Dates
+          if (Array.isArray(remoteBlockedDates)) {
+            setSavedBlockedDates(remoteBlockedDates);
+            setDraftBlockedDates(remoteBlockedDates);
+            try {
+              localStorage.setItem(LOCAL_STORAGE_KEY_BLOCKED_DATES, JSON.stringify(remoteBlockedDates));
+            } catch (e) {}
+          } else if (localBlockedDates) {
+            setSavedBlockedDates(localBlockedDates);
+            setDraftBlockedDates(localBlockedDates);
+          }
+
+          // Merged Panel PIN
+          if (typeof remotePanelPin === 'string' && remotePanelPin) {
+            setSavedPanelPin(remotePanelPin);
+            setDraftPanelPin(remotePanelPin);
+            try {
+              localStorage.setItem(LOCAL_STORAGE_KEY_PANEL_PIN, remotePanelPin);
+            } catch (e) {}
+          } else if (localPanelPin) {
+            setSavedPanelPin(localPanelPin);
+            setDraftPanelPin(localPanelPin);
+          }
+
           // Merged Social Links
           if (remoteSocial) {
-            const links = {
+            const links: SocialLinksConfig = {
               tiktok: remoteSocial.tiktok || localSocial?.tiktok || '',
-              instagram: remoteSocial.instagram || localSocial?.instagram || ''
+              instagram: remoteSocial.instagram || localSocial?.instagram || '',
+              hideSocial: typeof remoteSocial.hideSocial === 'boolean' ? remoteSocial.hideSocial : !!localSocial?.hideSocial,
+              hideGallery: typeof remoteSocial.hideGallery === 'boolean' ? remoteSocial.hideGallery : !!localSocial?.hideGallery,
             };
             setSavedSocialLinks(links);
             setDraftSocialLinks(links);
@@ -583,6 +668,14 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setDraftCategories(savedCategories);
   }, [savedCategories]);
+
+  useEffect(() => {
+    setDraftBlockedDates(savedBlockedDates);
+  }, [savedBlockedDates]);
+
+  useEffect(() => {
+    setDraftPanelPin(savedPanelPin);
+  }, [savedPanelPin]);
 
   useEffect(() => {
     setDraftSocialLinks(savedSocialLinks);
@@ -680,8 +773,13 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const saveChanges = async (): Promise<{ success: boolean; error?: string }> => {
+  const saveChanges = async (overrides?: { blockedDates?: string[]; panelPin?: string }): Promise<{ success: boolean; error?: string }> => {
     setIsSaving(true);
+    // Allow callers to pass a just-updated value directly, since setDraftBlockedDates/
+    // setDraftPanelPin are async and a save triggered right after would otherwise read
+    // the stale pre-update value from this closure.
+    const effectiveBlockedDates = overrides?.blockedDates ?? draftBlockedDates;
+    const effectivePanelPin = overrides?.panelPin ?? draftPanelPin;
     try {
       // Deep clone draft assets so we can update base64 values with public URLs
       const updatedAssets: AssetConfig = {
@@ -793,6 +891,8 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
             socialLinks: draftSocialLinks,
             retiroPrevio: draftRetiroPrevio,
             galleryImages: updatedGalleryImages,
+            blockedDates: effectiveBlockedDates,
+            panelPin: effectivePanelPin,
           });
         } catch (err) {
           console.warn('Could not save config to Cloudflare:', err);
@@ -805,6 +905,8 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem(LOCAL_STORAGE_KEY_ASSETS, JSON.stringify(updatedAssets));
         localStorage.setItem(LOCAL_STORAGE_KEY_SERVICES, JSON.stringify(draftServices));
         localStorage.setItem(LOCAL_STORAGE_KEY_CATEGORIES, JSON.stringify(draftCategories));
+        localStorage.setItem(LOCAL_STORAGE_KEY_BLOCKED_DATES, JSON.stringify(effectiveBlockedDates));
+        localStorage.setItem(LOCAL_STORAGE_KEY_PANEL_PIN, effectivePanelPin);
         localStorage.setItem(LOCAL_STORAGE_KEY_SOCIAL, JSON.stringify(draftSocialLinks));
         localStorage.setItem(LOCAL_STORAGE_KEY_RETIRO_PREVIO, JSON.stringify(draftRetiroPrevio));
         localStorage.setItem(LOCAL_STORAGE_KEY_GALLERY, JSON.stringify(updatedGalleryImages));
@@ -816,6 +918,8 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
       setSavedAssets(updatedAssets);
       setSavedServices(draftServices);
       setSavedCategories(draftCategories);
+      setSavedBlockedDates(effectiveBlockedDates);
+      setSavedPanelPin(effectivePanelPin);
       setSavedSocialLinks(draftSocialLinks);
       setSavedRetiroPrevio(draftRetiroPrevio);
       setSavedGalleryImages(updatedGalleryImages);
@@ -844,6 +948,8 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     setDraftAssets(savedAssets);
     setDraftServices(savedServices);
     setDraftCategories(savedCategories);
+    setDraftBlockedDates(savedBlockedDates);
+    setDraftPanelPin(savedPanelPin);
     setDraftSocialLinks(savedSocialLinks);
     setDraftRetiroPrevio(savedRetiroPrevio);
     setDraftGalleryImages(savedGalleryImages);
@@ -1016,6 +1122,22 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     setDraftCategories(CONFIG.categorias);
   };
 
+  const getBlockedDates = (): string[] => {
+    return isPreviewMode ? draftBlockedDates : savedBlockedDates;
+  };
+
+  const updateDraftBlockedDates = (dates: string[]) => {
+    setDraftBlockedDates(dates);
+  };
+
+  const getPanelPin = (): string => {
+    return isPreviewMode ? draftPanelPin : savedPanelPin;
+  };
+
+  const updateDraftPanelPin = (pin: string) => {
+    setDraftPanelPin(pin);
+  };
+
   const getSocialLinks = () => {
     return isPreviewMode ? draftSocialLinks : savedSocialLinks;
   };
@@ -1024,7 +1146,7 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
     setDraftServices(services);
   };
 
-  const updateDraftSocialLinks = (links: { tiktok: string; instagram: string }) => {
+  const updateDraftSocialLinks = (links: SocialLinksConfig) => {
     setDraftSocialLinks(links);
   };
 
@@ -1201,6 +1323,10 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         draftServices,
         savedCategories,
         draftCategories,
+        savedBlockedDates,
+        draftBlockedDates,
+        savedPanelPin,
+        draftPanelPin,
         savedSocialLinks,
         draftSocialLinks,
         savedRetiroPrevio,
@@ -1230,6 +1356,10 @@ export function AssetProvider({ children }: { children: React.ReactNode }) {
         getCategories,
         updateDraftCategories,
         restoreOriginalCategories,
+        getBlockedDates,
+        updateDraftBlockedDates,
+        getPanelPin,
+        updateDraftPanelPin,
         getRetiroPrevio,
         updateDraftRetiroPrevio,
         restoreOriginalRetiroPrevio,

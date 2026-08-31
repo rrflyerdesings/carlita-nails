@@ -5,7 +5,8 @@
 
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowLeft, ArrowRight, User, Phone, Info } from 'lucide-react';
+import { ArrowLeft, ArrowRight, User, Phone, Info, ChevronDown } from 'lucide-react';
+import { PHONE_COUNTRIES, parseStoredPhone, formatPhone } from '../utils/phoneCountries';
 
 interface Step4CustomerInfoProps {
   nombre: string;
@@ -26,8 +27,23 @@ export default function Step4CustomerInfo({
 }: Step4CustomerInfoProps) {
   const [touched, setTouched] = useState(false);
   const nombreStr = nombre || '';
-  const telefonoStr = telefono || '';
   const isValid = nombreStr.trim().length >= 2;
+
+  // Split the stored "+591 78548482"-style string into a country + local number once,
+  // then keep them as local state so switching the flag doesn't lose what was typed.
+  const [{ country, localNumber }, setPhoneParts] = useState(() => parseStoredPhone(telefono || ''));
+  const [showCountryMenu, setShowCountryMenu] = useState(false);
+
+  const handleCountryChange = (newCountry: typeof country) => {
+    setPhoneParts({ country: newCountry, localNumber });
+    onChangeTelefono(formatPhone(newCountry, localNumber));
+    setShowCountryMenu(false);
+  };
+
+  const handleLocalNumberChange = (value: string) => {
+    setPhoneParts({ country, localNumber: value });
+    onChangeTelefono(formatPhone(country, value));
+  };
 
   const handleContinue = () => {
     setTouched(true);
@@ -145,21 +161,71 @@ export default function Step4CustomerInfo({
               Opcional
             </span>
           </div>
-          <div className="relative">
-            <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-[#f37b9b]">
-              <Phone className="w-4.5 h-4.5 stroke-[2.2]" />
+          <div className="relative flex gap-2">
+            {/* Country/flag selector */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                id="input-phone-country"
+                onClick={() => setShowCountryMenu((v) => !v)}
+                className="h-[52px] flex items-center gap-1 pl-3.5 pr-2 bg-white/50 backdrop-blur-sm border border-white/20 rounded-[18px] font-sans text-sm text-brand-dark outline-none focus:border-[#f37b9b] cursor-pointer transition-all duration-300"
+                style={{
+                  boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.4), 0 4px 12px -4px rgba(62,42,42,0.04)'
+                }}
+              >
+                <span className="text-lg leading-none">{country.flag}</span>
+                <span className="text-xs font-bold text-brand-dark/70">+{country.dialCode}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-brand-dark/40" />
+              </button>
+
+              <AnimatePresence>
+                {showCountryMenu && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setShowCountryMenu(false)} />
+                    <motion.div
+                      initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                      transition={{ duration: 0.15 }}
+                      className="absolute top-[58px] left-0 z-20 w-56 bg-white rounded-2xl shadow-premium-lg border border-white/40 overflow-hidden"
+                    >
+                      {PHONE_COUNTRIES.map((c) => (
+                        <button
+                          key={c.code}
+                          type="button"
+                          onClick={() => handleCountryChange(c)}
+                          className={`w-full flex items-center gap-2.5 px-4 py-3 text-left cursor-pointer hover:bg-[#f37b9b]/10 transition-colors ${
+                            c.code === country.code ? 'bg-[#f37b9b]/10' : ''
+                          }`}
+                        >
+                          <span className="text-lg leading-none">{c.flag}</span>
+                          <span className="text-xs font-sans text-brand-dark flex-1">{c.name}</span>
+                          <span className="text-xs font-bold text-brand-dark/50">+{c.dialCode}</span>
+                        </button>
+                      ))}
+                    </motion.div>
+                  </>
+                )}
+              </AnimatePresence>
             </div>
-            <input
-              type="tel"
-              id="input-phone"
-              placeholder="Ej. 8123 4567"
-              value={telefonoStr}
-              onChange={(e) => onChangeTelefono(e.target.value)}
-              className="w-full min-h-[52px] pl-12 pr-4 bg-white/50 backdrop-blur-sm border border-white/20 rounded-[18px] font-sans text-sm text-brand-dark placeholder-brand-dark/50 transition-all duration-300 outline-none focus:border-[#f37b9b] focus:bg-white/90 focus:shadow-[0_0_14px_rgba(220,151,143,0.25)]"
-              style={{
-                boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.4), 0 4px 12px -4px rgba(62,42,42,0.04)'
-              }}
-            />
+
+            {/* Local number input */}
+            <div className="relative flex-1">
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-[#f37b9b]">
+                <Phone className="w-4.5 h-4.5 stroke-[2.2]" />
+              </div>
+              <input
+                type="tel"
+                id="input-phone"
+                placeholder="Ej. 8123 4567"
+                value={localNumber}
+                onChange={(e) => handleLocalNumberChange(e.target.value)}
+                className="w-full min-h-[52px] pl-12 pr-4 bg-white/50 backdrop-blur-sm border border-white/20 rounded-[18px] font-sans text-sm text-brand-dark placeholder-brand-dark/50 transition-all duration-300 outline-none focus:border-[#f37b9b] focus:bg-white/90 focus:shadow-[0_0_14px_rgba(220,151,143,0.25)]"
+                style={{
+                  boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.4), 0 4px 12px -4px rgba(62,42,42,0.04)'
+                }}
+              />
+            </div>
           </div>
         </motion.div>
 

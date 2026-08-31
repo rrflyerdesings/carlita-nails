@@ -28,8 +28,12 @@ import Step6SummaryWhatsApp from './screens/Step6SummaryWhatsApp';
 import nombreLogoImg from './screens/carlita-nails-logo-transparent.png';
 import { AssetProvider, useAssets } from './context/AssetContext';
 import AdminPanel from './components/AdminPanel';
+import PinGate from './components/PinGate';
 import GalleryModal from './components/GalleryModal';
+import ReviewsListModal from './components/ReviewsListModal';
 import ConfirmBooking from './screens/ConfirmBooking';
+import CarlitaPanel from './screens/CarlitaPanel';
+import ReviewModal from './screens/ReviewModal';
 
 const INITIAL_STATE: AppState = {
   flujoSeleccionado: null,
@@ -56,6 +60,7 @@ function BookingWizard() {
   const [hasPlayedIntroVideo, setHasPlayedIntroVideo] = useState<boolean>(false);
   const [isTransitioningVideo, setIsTransitioningVideo] = useState<boolean>(false);
   const [showGallery, setShowGallery] = useState<boolean>(false);
+  const [showReviews, setShowReviews] = useState<boolean>(false);
 
   // Recalculate price in state whenever state parameters change
   useEffect(() => {
@@ -268,7 +273,7 @@ function BookingWizard() {
             />
           ) : (
             <>
-              {step === 0 && <Welcome onStart={startFlow} onOpenGallery={() => setShowGallery(true)} />}
+              {step === 0 && <Welcome onStart={startFlow} onOpenGallery={() => setShowGallery(true)} onOpenReviews={() => setShowReviews(true)} />}
 
               {step === 1 && (
                 <Step1ServiceCategory
@@ -349,6 +354,9 @@ function BookingWizard() {
             onSelectImage={handleSelectGalleryImage}
           />
         )}
+        {showReviews && (
+          <ReviewsListModal onClose={() => setShowReviews(false)} />
+        )}
       </AnimatePresence>
     </div>
   );
@@ -366,11 +374,27 @@ function AppContent() {
   }, []);
 
   if (hash === '#admin') {
-    return <AdminPanel renderPreview={() => <BookingWizard />} />;
+    return (
+      <PinGate>
+        <AdminPanel renderPreview={() => <BookingWizard />} />
+      </PinGate>
+    );
   }
 
   if (hash.startsWith('#confirmar')) {
     return <ConfirmBooking />;
+  }
+
+  if (hash.startsWith('#panel')) {
+    return (
+      <PinGate>
+        <CarlitaPanel />
+      </PinGate>
+    );
+  }
+
+  if (hash.startsWith('#resenas')) {
+    return <ReviewModal />;
   }
 
   return <BookingWizard />;

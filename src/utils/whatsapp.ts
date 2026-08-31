@@ -215,7 +215,15 @@ export function generateWhatsAppLink(state: AppState, retiroPrevioPrecio: number
   lines.push(`━━━━━━━━━━━━━━━━━━`);
   lines.push("");
 
-  lines.push(`${EMOJI.camera} Tengo imágenes de referencia y las enviaré a continuación.`);
+  if (state.flujoSeleccionado === 'galeria' && state.imagenes[0]) {
+    // Strip the cache-busting "?t=..." query param so the link shared over
+    // WhatsApp is short and clean rather than a long run of digits.
+    const cleanImageUrl = state.imagenes[0].split('?')[0];
+    lines.push(`${EMOJI.camera} Diseño elegido de la galería:`);
+    lines.push(cleanImageUrl);
+  } else {
+    lines.push(`${EMOJI.camera} Tengo imágenes de referencia y las enviaré a continuación.`);
+  }
   lines.push("");
 
   lines.push(`${EMOJI.warning} Entiendo que este precio es únicamente un estimado y que Carlita confirmará el precio final según la complejidad del diseño y la disponibilidad de la fecha y horario solicitados.`);

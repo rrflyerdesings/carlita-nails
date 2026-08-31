@@ -6,10 +6,13 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { CONFIG } from '../config/config';
+import { getBoliviaNow, parseHourLabelToMinutes } from '../utils/time';
 
 interface CalendarProps {
   selectedDate: string | null; // "YYYY-MM-DD"
   onSelectDate: (date: string) => void;
+  blockedDates?: string[]; // ["YYYY-MM-DD", ...] days the owner marked as unavailable
 }
 
 const MONTH_NAMES = [
@@ -19,13 +22,22 @@ const MONTH_NAMES = [
 
 const WEEK_DAYS = ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sa'];
 
-export default function Calendar({ selectedDate, onSelectDate }: CalendarProps) {
-  // Use local system time context (relative to 2026-07-09)
-  const today = new Date(2026, 6, 9); // July 9, 2026
-  
+export default function Calendar({ selectedDate, onSelectDate, blockedDates = [] }: CalendarProps) {
+  // Always anchor to the current date in Bolivia (not the device's own timezone),
+  // so the wizard opens on today's month and never lets clients pick a date that
+  // has already passed. If today's last available hour has already gone by,
+  // today itself is treated as unavailable and only tomorrow onward is bookable.
+  const boliviaNow = getBoliviaNow();
+  const lastHourMinutes = parseHourLabelToMinutes(CONFIG.horarios[CONFIG.horarios.length - 1]);
+  const nowMinutes = boliviaNow.getHours() * 60 + boliviaNow.getMinutes();
+  const allHoursPassedToday = nowMinutes >= lastHourMinutes;
+  const today = allHoursPassedToday
+    ? new Date(boliviaNow.getFullYear(), boliviaNow.getMonth(), boliviaNow.getDate() + 1)
+    : new Date(boliviaNow.getFullYear(), boliviaNow.getMonth(), boliviaNow.getDate());
+
   const [currentDate, setCurrentDate] = useState<Date>(() => {
     if (selectedDate) {
-      const [y, m, d] = selectedDate.split('-').map(Number);
+      const [y, m] = selectedDate.split('-').map(Number);
       return new Date(y, m - 1, 1);
     }
     return new Date(today.getFullYear(), today.getMonth(), 1);
@@ -40,7 +52,7 @@ export default function Calendar({ selectedDate, onSelectDate }: CalendarProps) 
 
   const handlePrevMonth = () => {
     const prevMonthDate = new Date(year, month - 1, 1);
-    if (prevMonthDate.getFullYear() < today.getFullYear() || 
+    if (prevMonthDate.getFullYear() < today.getFullYear() ||
        (prevMonthDate.getFullYear() === today.getFullYear() && prevMonthDate.getMonth() < today.getMonth())) {
       return;
     }
@@ -61,8 +73,8 @@ export default function Calendar({ selectedDate, onSelectDate }: CalendarProps) 
   const isPrevDisabled = year === today.getFullYear() && month === today.getMonth();
 
   return (
-    <div 
-      className="w-full bg-white/45 backdrop-blur-md border border-white/20 rounded-[22px] p-4 sm:p-5 shadow-premium select-none" 
+    <div
+      className="w-full bg-white/45 backdrop-blur-md border border-white/20 rounded-[22px] p-4 sm:p-5 shadow-premium select-none"
       id="elegant-calendar"
     >
       {/* Calendar Header with Navigation */}
@@ -96,7 +108,7 @@ export default function Calendar({ selectedDate, onSelectDate }: CalendarProps) 
       {/* Weekday headers */}
       <div className="grid grid-cols-7 gap-1 text-center mb-2.5">
         {WEEK_DAYS.map(day => (
-          <div key={day} className="text-[11px] font-display font-bold text-brand-dark/45 tracking-wider uppercase">
+          <div key={day} translate="no" className="notranslate text-[11px] font-display font-bold text-brand-dark/45 tracking-wider uppercase">
             {day}
           </div>
         ))}
@@ -113,12 +125,14 @@ export default function Calendar({ selectedDate, onSelectDate }: CalendarProps) 
         {Array.from({ length: totalDays }).map((_, i) => {
           const dayNumber = i + 1;
           const cellDate = new Date(year, month, dayNumber);
-          
+
           const isPast = cellDate.getTime() < new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
 
           const paddedMonth = String(month + 1).padStart(2, '0');
           const paddedDay = String(dayNumber).padStart(2, '0');
           const cellDateStr = `${year}-${paddedMonth}-${paddedDay}`;
+          const isBlocked = blockedDates.includes(cellDateStr);
+          const isDisabled = isPast || isBlocked;
           const isSelected = selectedDate === cellDateStr;
           const isToday = today.getFullYear() === year && today.getMonth() === month && today.getDate() === dayNumber;
 
@@ -126,22 +140,25 @@ export default function Calendar({ selectedDate, onSelectDate }: CalendarProps) 
             <motion.button
               type="button"
               key={`day-${dayNumber}`}
-              disabled={isPast}
+              disabled={isDisabled}
               onClick={() => selectDay(dayNumber)}
-              whileHover={!isPast ? { scale: 1.05 } : {}}
-              whileTap={!isPast ? { scale: 0.93 } : {}}
+              title={isBlocked ? 'Este día no está disponible' : undefined}
+              whileHover={!isDisabled ? { scale: 1.05 } : {}}
+              whileTap={!isDisabled ? { scale: 0.93 } : {}}
               className={`aspect-square rounded-full text-xs sm:text-sm font-sans font-medium flex items-center justify-center transition-all relative ${
                 isPast
                   ? 'text-brand-dark/20 cursor-not-allowed line-through opacity-30'
-                  : isSelected
-                    ? 'bg-[#f37b9b] text-white font-bold shadow-[0_4px_12px_rgba(220,151,143,0.45)]'
-                    : isToday
-                      ? 'border border-[#f37b9b] text-[#f37b9b] font-bold'
-                      : 'text-brand-dark hover:bg-brand-pink-light/35 active:scale-95 cursor-pointer'
+                  : isBlocked
+                    ? 'text-red-400/70 cursor-not-allowed line-through opacity-50 bg-red-500/5'
+                    : isSelected
+                      ? 'bg-[#f37b9b] text-white font-bold shadow-[0_4px_12px_rgba(220,151,143,0.45)]'
+                      : isToday
+                        ? 'border border-[#f37b9b] text-[#f37b9b] font-bold'
+                        : 'text-brand-dark hover:bg-brand-pink-light/35 active:scale-95 cursor-pointer'
               }`}
             >
               {dayNumber}
-              {isToday && !isSelected && (
+              {isToday && !isSelected && !isBlocked && (
                 <span className="absolute bottom-1 w-1 h-1 rounded-full bg-[#f37b9b]"></span>
               )}
             </motion.button>
